@@ -20,10 +20,7 @@ jobs:
           cp /tmp/main.dart lib/main.dart
           flutter pub add supabase_flutter
       - name: Build APK
-        run: |
-          flutter build apk --release \
-            --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
-            --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+        run: flutter build apk --release --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
@@ -45,9 +42,7 @@ jobs:
           flutter pub add supabase_flutter
       - name: Build Unsigned IPA for GBox
         run: |
-          flutter build ios --release --no-codesign \
-            --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
-            --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+          flutter build ios --release --no-codesign --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
           mkdir -p Payload
           cp -r build/ios/iphoneos/Runner.app Payload/
           zip -r Flashgram.ipa Payload
