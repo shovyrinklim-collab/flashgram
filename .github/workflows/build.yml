@@ -19,7 +19,9 @@ jobs:
           flutter create . --project-name flashgram --org com.flashgram.app
           cp /tmp/main.dart lib/main.dart
           flutter pub add supabase_flutter
-          printf '{"SUPABASE_URL":"%s","SUPABASE_ANON_KEY":"%s"}' "$S_URL" "$S_KEY" > env.json
+          CLEAN_URL=$(printf '%s' "$S_URL" | tr -d '\r\n ')
+          CLEAN_KEY=$(printf '%s' "$S_KEY" | tr -d '\r\n ')
+          printf '{"SUPABASE_URL":"%s","SUPABASE_ANON_KEY":"%s"}' "$CLEAN_URL" "$CLEAN_KEY" > env.json
         env:
           S_URL: ${{ secrets.SUPABASE_URL }}
           S_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -44,7 +46,9 @@ jobs:
           flutter create . --project-name flashgram --org com.flashgram.app
           cp /tmp/main.dart lib/main.dart
           flutter pub add supabase_flutter
-          printf '{"SUPABASE_URL":"%s","SUPABASE_ANON_KEY":"%s"}' "$S_URL" "$S_KEY" > env.json
+          CLEAN_URL=$(printf '%s' "$S_URL" | tr -d '\r\n ')
+          CLEAN_KEY=$(printf '%s' "$S_KEY" | tr -d '\r\n ')
+          printf '{"SUPABASE_URL":"%s","SUPABASE_ANON_KEY":"%s"}' "$CLEAN_URL" "$CLEAN_KEY" > env.json
         env:
           S_URL: ${{ secrets.SUPABASE_URL }}
           S_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
