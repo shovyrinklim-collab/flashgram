@@ -22,10 +22,11 @@ jobs:
         run: |
           flutter config --no-enable-swift-package-manager
           flutter create --platforms=ios .
-          flutter pub add supabase_flutter shared_preferences image_picker
+          flutter pub add supabase_flutter shared_preferences image_picker record audioplayers camera video_player path_provider
           flutter pub get
           /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryUsageDescription string 'Нужен доступ к фото для выбора аватарки и отправки картинок в чат'" ios/Runner/Info.plist || true
-          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'Нужен доступ к камере для съемки фото'" ios/Runner/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'Нужен доступ к камере для записи видеокружочков и съемки фото'" ios/Runner/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'Нужен доступ к микрофону для записи голосовых сообщений и кружочков'" ios/Runner/Info.plist || true
           cd ios && pod install && cd ..
           python3 -c '
           p = "ios/Runner.xcodeproj/project.pbxproj"
@@ -33,7 +34,7 @@ jobs:
           patch = """DEVELOPMENT_TEAM = 0000000000;
           				CODE_SIGNING_ALLOWED = NO;
           				CODE_SIGNING_REQUIRED = NO;
-          				CODE_SIGN_IDENTITY = "";
+          				CODE_SIGNING_IDENTITY = "";
           				EXPANDED_CODE_SIGN_IDENTITY = "";
           				PRODUCT_BUNDLE_IDENTIFIER ="""
           s = s.replace("PRODUCT_BUNDLE_IDENTIFIER =", patch)
@@ -41,7 +42,7 @@ jobs:
           '
           echo "CODE_SIGNING_ALLOWED=NO" >> ios/Flutter/Release.xcconfig
           echo "CODE_SIGNING_REQUIRED=NO" >> ios/Flutter/Release.xcconfig
-          echo "CODE_SIGN_IDENTITY=" >> ios/Flutter/Release.xcconfig
+          echo "CODE_SIGNING_IDENTITY=" >> ios/Flutter/Release.xcconfig
           echo "EXPANDED_CODE_SIGN_IDENTITY=" >> ios/Flutter/Release.xcconfig
 
       - name: Build Unsigned IPA
