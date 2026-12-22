@@ -19,6 +19,7 @@ jobs:
           flutter create . --project-name flashgram --org com.flashgram.app
           cp /tmp/main.dart lib/main.dart
           flutter pub add supabase_flutter image_picker
+          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
       - name: Build APK
         run: flutter build apk --release
       - name: Upload APK
