@@ -29,7 +29,7 @@ jobs:
           flutter pub add supabase_flutter shared_preferences image_picker record audioplayers camera video_player path_provider
           flutter pub get
           python3 -c '
-          import glob, re
+          import glob
 
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           m = open(manifest_path).read()
@@ -45,8 +45,7 @@ jobs:
 
           for gf in glob.glob("android/app/build.gradle*"):
               g = open(gf).read()
-              g = re.sub(r"minSdk\s*=\s*\w+", "minSdk = 23", g)
-              g = re.sub(r"minSdkVersion\s+\w+", "minSdkVersion 23", g)
+              g = g.replace("flutter.minSdkVersion", "23")
               open(gf, "w").write(g)
           '
 
