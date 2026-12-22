@@ -26,7 +26,7 @@ jobs:
       - name: Setup Android Project
         run: |
           flutter create --platforms=android .
-          flutter pub add supabase_flutter shared_preferences image_picker record audioplayers camera video_player path_provider "video_player_avfoundation:^2.6.0 <2.9.0"
+          flutter pub add supabase_flutter shared_preferences image_picker record audioplayers camera video_player path_provider
           flutter pub get
           python3 -c '
           import glob, re
