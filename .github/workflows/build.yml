@@ -25,10 +25,25 @@ jobs:
 
       - name: Build Unsigned IPA
         run: |
-          flutter build ios --release --no-codesign
+          flutter build ios --release --no-codesign --config-only
+          cd ios
+          if [ -f "Podfile" ]; then
+            pod install
+          fi
+          xcodebuild -workspace Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ../build/ios_derived \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          cd ..
           mkdir -p Payload
-          cp -r build/ios/iphoneos/Runner.app Payload/
+          cp -r build/ios_derived/Build/Products/Release-iphoneos/Runner.app Payload/
           zip -r -y Flashgram.ipa Payload
+          zip -0 Flashgram-iOS-IPA.zip Flashgram.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
@@ -36,11 +51,11 @@ jobs:
           name: Flashgram-iOS-IPA
           path: Flashgram.ipa
 
-      - name: Publish IPA to Release
+      - name: Publish IPA ZIP to Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: Flashgram Latest Build
-          files: Flashgram.ipa
+          files: Flashgram-iOS-IPA.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
