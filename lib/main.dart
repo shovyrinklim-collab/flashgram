@@ -1,10 +1,15 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:video_player/video_player.dart';
 
 const String _kProjectRef = 'ljmoejwbzymyjsfqincl';
 const String kSupabaseUrl = String.fromEnvironment(
@@ -575,6 +580,7 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 }
+
 class MainHomeScreen extends StatefulWidget {
   final AppSettings settings;
   const MainHomeScreen({super.key, required this.settings});
@@ -943,6 +949,12 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
       final title = parts.length > 1 ? parts[1] : s.t('Подарок', 'Gift');
       return '$emoji $title';
     }
+    if (mediaType == 'voice') {
+      return s.t('🎤 Голосовое сообщение', '🎤 Voice message');
+    }
+    if (mediaType == 'video_note') {
+      return s.t('🎥 Видеосообщение', '🎥 Video message');
+    }
     if (mediaType == 'image') {
       return s.t('📷 Фотография', '📷 Photo');
     }
@@ -1205,7 +1217,6 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
     );
   }
 }
-
 class ChatRoomScreen extends StatefulWidget {
   final String chatId;
   final Map<String, dynamic> peer;
@@ -1228,12 +1239,21 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     with SingleTickerProviderStateMixin {
   final _msgCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
+  final AudioRecorder _audioRecorder = AudioRecorder();
 
   List<Map<String, dynamic>> _messages = [];
   RealtimeChannel? _channel;
   bool _isBlockedByMe = false;
   bool _amIBlocked = false;
   bool _sending = false;
+  bool _hasText = false;
+
+  bool _videoNoteMode = false;
+  bool _isRecordingVoice = false;
+  bool _isRecordingVideoNote = false;
+  int _recordSeconds = 0;
+  Timer? _recordTimer;
+  CameraController? _cameraCtrl;
 
   late AnimationController _giftAnimCtrl;
   late Animation<double> _giftScaleAnim;
@@ -1247,6 +1267,13 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
   @override
   void initState() {
     super.initState();
+    _msgCtrl.addListener(() {
+      final has = _msgCtrl.text.trim().isNotEmpty;
+      if (has != _hasText) {
+        setState(() => _hasText = has);
+      }
+    });
+
     _giftAnimCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2200),
@@ -1410,7 +1437,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollCtrl.hasClients) {
         _scrollCtrl.animateTo(
-          _scrollCtrl.position.maxScrollExtent + 120,
+          _scrollCtrl.position.maxScrollExtent + 140,
           duration: const Duration(milliseconds: 250),
           curve: Curves.easeOut,
         );
@@ -1483,6 +1510,188 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+  }
+
+  Future<void> _startVoiceRecording() async {
+    if (_isBlockedByMe || _amIBlocked || _sending) return;
+    try {
+      final hasPerm = await _audioRecorder.hasPermission();
+      if (!hasPerm) return;
+
+      final dir = await getTemporaryDirectory();
+      final filePath =
+          '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+
+      await _audioRecorder.start(
+        const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 64000),
+        path: filePath,
+      );
+
+      HapticFeedback.mediumImpact();
+      setState(() {
+        _isRecordingVoice = true;
+        _recordSeconds = 0;
+      });
+
+      _recordTimer?.cancel();
+      _recordTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+        if (!mounted) return;
+        setState(() => _recordSeconds++);
+        if (_recordSeconds >= 120) {
+          _stopAndSendVoice();
+        }
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка микрофона: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _stopAndSendVoice({bool cancel = false}) async {
+    if (!_isRecordingVoice) return;
+    _recordTimer?.cancel();
+    final duration = _recordSeconds;
+    setState(() => _isRecordingVoice = false);
+
+    try {
+      final path = await _audioRecorder.stop();
+      if (cancel || path == null || duration < 1) return;
+
+      setState(() => _sending = true);
+      final bytes = await File(path).readAsBytes();
+      final storagePath =
+          '${widget.chatId}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+
+      await supabase.storage.from('chat_media').uploadBinary(
+            storagePath,
+            bytes,
+            fileOptions: const FileOptions(contentType: 'audio/mp4'),
+          );
+
+      final publicUrl =
+          supabase.storage.from('chat_media').getPublicUrl(storagePath);
+
+      await supabase.from('messages').insert({
+        'chat_id': widget.chatId,
+        'sender_id': _myId,
+        'content': '$duration',
+        'media_url': publicUrl,
+        'media_type': 'voice',
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка отправки ГС: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _startVideoNoteRecording() async {
+    if (_isBlockedByMe || _amIBlocked || _sending) return;
+    try {
+      final cameras = await availableCameras();
+      if (cameras.isEmpty) return;
+
+      final front = cameras.firstWhere(
+        (c) => c.lensDirection == CameraLensDirection.front,
+        orElse: () => cameras.first,
+      );
+
+      final ctrl = CameraController(
+        front,
+        ResolutionPreset.medium,
+        enableAudio: true,
+      );
+      await ctrl.initialize();
+      await ctrl.startVideoRecording();
+
+      HapticFeedback.mediumImpact();
+      if (!mounted) {
+        await ctrl.dispose();
+        return;
+      }
+
+      setState(() {
+        _cameraCtrl = ctrl;
+        _isRecordingVideoNote = true;
+        _recordSeconds = 0;
+      });
+
+      _recordTimer?.cancel();
+      _recordTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+        if (!mounted) return;
+        setState(() => _recordSeconds++);
+        if (_recordSeconds >= 60) {
+          _stopAndSendVideoNote();
+        }
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка камеры: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _stopAndSendVideoNote({bool cancel = false}) async {
+    if (!_isRecordingVideoNote || _cameraCtrl == null) return;
+    _recordTimer?.cancel();
+    final ctrl = _cameraCtrl!;
+    final duration = _recordSeconds;
+
+    setState(() {
+      _isRecordingVideoNote = false;
+      _cameraCtrl = null;
+    });
+
+    try {
+      final xfile = await ctrl.stopVideoRecording();
+      await ctrl.dispose();
+      if (cancel || duration < 1) return;
+
+      setState(() => _sending = true);
+      final bytes = await xfile.readAsBytes();
+      final storagePath =
+          '${widget.chatId}/circle_${DateTime.now().millisecondsSinceEpoch}.mp4';
+
+      await supabase.storage.from('chat_media').uploadBinary(
+            storagePath,
+            bytes,
+            fileOptions: const FileOptions(contentType: 'video/mp4'),
+          );
+
+      final publicUrl =
+          supabase.storage.from('chat_media').getPublicUrl(storagePath);
+
+      await supabase.from('messages').insert({
+        'chat_id': widget.chatId,
+        'sender_id': _myId,
+        'content': '$duration',
+        'media_url': publicUrl,
+        'media_type': 'video_note',
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка отправки кружочка: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  String _formatDuration(int sec) {
+    final m = (sec ~/ 60).toString().padLeft(2, '0');
+    final s = (sec % 60).toString().padLeft(2, '0');
+    return '$m:$s';
   }
 
   Future<void> _openReceivedGiftAction(Map<String, dynamic> msg) async {
@@ -1846,6 +2055,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     if (_channel != null) {
       supabase.removeChannel(_channel!);
     }
+    _recordTimer?.cancel();
+    _audioRecorder.dispose();
+    _cameraCtrl?.dispose();
     _giftAnimCtrl.dispose();
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
@@ -2093,11 +2305,40 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                     final msg = _messages[index];
                     final isMe = msg['sender_id']?.toString() == _myId;
                     final mediaType = msg['media_type']?.toString();
-                    final mediaUrl = msg['media_url']?.toString();
+                    final mediaUrl = msg['media_url']?.toString() ?? '';
                     final content = msg['content']?.toString() ?? '';
 
                     if (mediaType == 'gift') {
                       return _buildGiftCardMessage(msg, isMe);
+                    }
+
+                    if (mediaType == 'video_note' && mediaUrl.isNotEmpty) {
+                      return Align(
+                        alignment:
+                            isMe ? Alignment.centerRight : Alignment.centerLeft,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 6,
+                            horizontal: 12,
+                          ),
+                          child: VideoNoteBubble(
+                            url: mediaUrl,
+                            durationSec: int.tryParse(content) ?? 0,
+                          ),
+                        ),
+                      );
+                    }
+
+                    if (mediaType == 'voice' && mediaUrl.isNotEmpty) {
+                      return Align(
+                        alignment:
+                            isMe ? Alignment.centerRight : Alignment.centerLeft,
+                        child: VoiceMessageBubble(
+                          url: mediaUrl,
+                          isMe: isMe,
+                          durationSec: int.tryParse(content) ?? 0,
+                        ),
+                      );
                     }
 
                     return Align(
@@ -2129,9 +2370,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (mediaType == 'image' &&
-                                mediaUrl != null &&
-                                mediaUrl.isNotEmpty)
+                            if (mediaType == 'image' && mediaUrl.isNotEmpty)
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(10),
                                 child: Image.network(
@@ -2184,41 +2423,176 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                     color: Theme.of(context).cardColor,
                     child: Row(
                       children: [
-                        IconButton(
-                          icon: const Icon(Icons.photo_outlined),
-                          onPressed: _sending ? null : _sendImage,
-                        ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.card_giftcard,
-                            color: Colors.amber,
+                        if (_isRecordingVoice || _isRecordingVideoNote) ...[
+                          const Icon(
+                            Icons.fiber_manual_record,
+                            color: Colors.redAccent,
+                            size: 18,
                           ),
-                          onPressed: _sending ? null : _openGiftShopSheet,
-                        ),
-                        Expanded(
-                          child: TextField(
-                            controller: _msgCtrl,
-                            textInputAction: TextInputAction.send,
-                            onSubmitted: (_) => _sendTextMessage(),
-                            decoration: InputDecoration(
-                              hintText: s.t('Сообщение...', 'Message...'),
-                              border: InputBorder.none,
+                          const SizedBox(width: 8),
+                          Text(
+                            _formatDuration(_recordSeconds),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
                             ),
                           ),
-                        ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.send_rounded,
-                            color: Color(0xFF2AABEE),
+                          const Spacer(),
+                          TextButton(
+                            onPressed: () {
+                              if (_isRecordingVoice) {
+                                _stopAndSendVoice(cancel: true);
+                              } else {
+                                _stopAndSendVideoNote(cancel: true);
+                              }
+                            },
+                            child: Text(
+                              s.t('Отмена', 'Cancel'),
+                              style: const TextStyle(color: Colors.redAccent),
+                            ),
                           ),
-                          onPressed: _sending ? null : _sendTextMessage,
-                        ),
+                          const SizedBox(width: 6),
+                        ] else ...[
+                          IconButton(
+                            icon: const Icon(Icons.photo_outlined),
+                            onPressed: _sending ? null : _sendImage,
+                          ),
+                          IconButton(
+                            icon: const Icon(
+                              Icons.card_giftcard,
+                              color: Colors.amber,
+                            ),
+                            onPressed: _sending ? null : _openGiftShopSheet,
+                          ),
+                          Expanded(
+                            child: TextField(
+                              controller: _msgCtrl,
+                              textInputAction: TextInputAction.send,
+                              onSubmitted: (_) => _sendTextMessage(),
+                              decoration: InputDecoration(
+                                hintText: s.t('Сообщение...', 'Message...'),
+                                border: InputBorder.none,
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (_hasText)
+                          IconButton(
+                            icon: const Icon(
+                              Icons.send_rounded,
+                              color: Color(0xFF2AABEE),
+                            ),
+                            onPressed: _sending ? null : _sendTextMessage,
+                          )
+                        else
+                          GestureDetector(
+                            onTap: () {
+                              if (_isRecordingVoice || _isRecordingVideoNote) {
+                                return;
+                              }
+                              setState(
+                                () => _videoNoteMode = !_videoNoteMode,
+                              );
+                            },
+                            onLongPressStart: (_) {
+                              if (_videoNoteMode) {
+                                _startVideoNoteRecording();
+                              } else {
+                                _startVoiceRecording();
+                              }
+                            },
+                            onLongPressEnd: (_) {
+                              if (_videoNoteMode) {
+                                _stopAndSendVideoNote();
+                              } else {
+                                _stopAndSendVoice();
+                              }
+                            },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              padding: EdgeInsets.all(
+                                (_isRecordingVoice || _isRecordingVideoNote)
+                                    ? 14
+                                    : 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: (_isRecordingVoice ||
+                                        _isRecordingVideoNote)
+                                    ? Colors.redAccent
+                                    : const Color(0xFF2AABEE),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                _videoNoteMode
+                                    ? Icons.videocam_rounded
+                                    : Icons.mic_rounded,
+                                color: Colors.white,
+                                size: 22,
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ),
                 ),
             ],
           ),
+          if (_isRecordingVideoNote &&
+              _cameraCtrl != null &&
+              _cameraCtrl!.value.isInitialized)
+            Positioned.fill(
+              child: Container(
+                color: Colors.black.withOpacity(0.55),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 240,
+                        height: 240,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: Colors.redAccent,
+                            width: 4,
+                          ),
+                        ),
+                        child: ClipOval(
+                          child: FittedBox(
+                            fit: BoxFit.cover,
+                            child: SizedBox(
+                              width: _cameraCtrl!.value.previewSize?.height ??
+                                  240,
+                              height:
+                                  _cameraCtrl!.value.previewSize?.width ?? 240,
+                              child: CameraPreview(_cameraCtrl!),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.75),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Text(
+                          '● ${_formatDuration(_recordSeconds)} — ${s.t('отпустите для отправки', 'release to send')}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           if (_animGiftEmoji != null)
             Positioned.fill(
               child: IgnorePointer(
@@ -2283,6 +2657,259 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     );
   }
 }
+class VoiceMessageBubble extends StatefulWidget {
+  final String url;
+  final bool isMe;
+  final int durationSec;
+
+  const VoiceMessageBubble({
+    super.key,
+    required this.url,
+    required this.isMe,
+    required this.durationSec,
+  });
+
+  @override
+  State<VoiceMessageBubble> createState() => _VoiceMessageBubbleState();
+}
+
+class _VoiceMessageBubbleState extends State<VoiceMessageBubble> {
+  final AudioPlayer _player = AudioPlayer();
+  bool _playing = false;
+  Duration _position = Duration.zero;
+  Duration _total = Duration.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _total = Duration(seconds: widget.durationSec);
+    _player.onPlayerStateChanged.listen((state) {
+      if (!mounted) return;
+      setState(() => _playing = state == PlayerState.playing);
+    });
+    _player.onPositionChanged.listen((pos) {
+      if (!mounted) return;
+      setState(() => _position = pos);
+    });
+    _player.onDurationChanged.listen((dur) {
+      if (!mounted) return;
+      if (dur.inSeconds > 0) {
+        setState(() => _total = dur);
+      }
+    });
+    _player.onPlayerComplete.listen((_) {
+      if (!mounted) return;
+      setState(() {
+        _playing = false;
+        _position = Duration.zero;
+      });
+    });
+  }
+
+  Future<void> _toggle() async {
+    if (_playing) {
+      await _player.pause();
+    } else {
+      await _player.play(UrlSource(widget.url));
+    }
+  }
+
+  String _fmt(Duration d) {
+    final m = (d.inSeconds ~/ 60).toString().padLeft(2, '0');
+    final s = (d.inSeconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  @override
+  void dispose() {
+    _player.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final maxMs = _total.inMilliseconds > 0 ? _total.inMilliseconds : 1;
+    final progress = (_position.inMilliseconds / maxMs).clamp(0.0, 1.0);
+
+    return Container(
+      width: 235,
+      margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: widget.isMe
+            ? const Color(0xFF2B5278)
+            : Theme.of(context).cardColor,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        children: [
+          GestureDetector(
+            onTap: _toggle,
+            child: CircleAvatar(
+              radius: 20,
+              backgroundColor: const Color(0xFF2AABEE),
+              child: Icon(
+                _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                color: Colors.white,
+                size: 26,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 4,
+                  borderRadius: BorderRadius.circular(4),
+                  backgroundColor: Colors.white24,
+                  valueColor: const AlwaysStoppedAnimation<Color>(
+                    Color(0xFF2AABEE),
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  _playing ? _fmt(_position) : _fmt(_total),
+                  style: const TextStyle(fontSize: 11, color: Colors.white70),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class VideoNoteBubble extends StatefulWidget {
+  final String url;
+  final int durationSec;
+
+  const VideoNoteBubble({
+    super.key,
+    required this.url,
+    required this.durationSec,
+  });
+
+  @override
+  State<VideoNoteBubble> createState() => _VideoNoteBubbleState();
+}
+
+class _VideoNoteBubbleState extends State<VideoNoteBubble> {
+  VideoPlayerController? _ctrl;
+  bool _initialized = false;
+  bool _playing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initVideo();
+  }
+
+  Future<void> _initVideo() async {
+    try {
+      final c = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+      await c.initialize();
+      await c.setLooping(true);
+      if (!mounted) {
+        await c.dispose();
+        return;
+      }
+      setState(() {
+        _ctrl = c;
+        _initialized = true;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _togglePlay() async {
+    if (_ctrl == null || !_initialized) return;
+    if (_playing) {
+      await _ctrl!.pause();
+      setState(() => _playing = false);
+    } else {
+      await _ctrl!.play();
+      setState(() => _playing = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = (widget.durationSec ~/ 60).toString().padLeft(2, '0');
+    final s = (widget.durationSec % 60).toString().padLeft(2, '0');
+
+    return GestureDetector(
+      onTap: _togglePlay,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Container(
+            width: 205,
+            height: 205,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.black87,
+              border: Border.all(
+                color: const Color(0xFF2AABEE),
+                width: 2.5,
+              ),
+            ),
+            child: ClipOval(
+              child: _initialized && _ctrl != null
+                  ? FittedBox(
+                      fit: BoxFit.cover,
+                      child: SizedBox(
+                        width: _ctrl!.value.size.width,
+                        height: _ctrl!.value.size.height,
+                        child: VideoPlayer(_ctrl!),
+                      ),
+                    )
+                  : const Center(
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+            ),
+          ),
+          if (!_playing)
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.5),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.play_arrow_rounded,
+                color: Colors.white,
+                size: 36,
+              ),
+            ),
+          Positioned(
+            bottom: 8,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.6),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                '$m:$s',
+                style: const TextStyle(color: Colors.white, fontSize: 11),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 Future<void> showGiftActionSheet({
   required BuildContext context,
   required AppSettings settings,
@@ -2548,7 +3175,6 @@ Future<void> showGiftActionSheet({
     },
   );
 }
-
 class PeerProfileScreen extends StatefulWidget {
   final Map<String, dynamic> peer;
   final AppSettings settings;
@@ -2913,6 +3539,7 @@ class _PeerProfileScreenState extends State<PeerProfileScreen> {
     );
   }
 }
+
 class ProfileSettingsScreen extends StatefulWidget {
   final AppSettings settings;
   final Map<String, dynamic>? profile;
