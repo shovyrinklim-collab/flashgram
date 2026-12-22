@@ -142,7 +142,6 @@ class AuthScreen extends StatefulWidget {
 class _AuthScreenState extends State<AuthScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  final _usernameController = TextEditingController();
   bool _isLogin = true;
   bool _loading = false;
 
@@ -154,11 +153,7 @@ class _AuthScreenState extends State<AuthScreen> {
       if (_isLogin) {
         await supabase.auth.signInWithPassword(email: email, password: password);
       } else {
-        final res = await supabase.auth.signUp(email: email, password: password);
-        final uname = _usernameController.text.trim().replaceAll('@', '').toLowerCase();
-        if (res.user != null && uname.isNotEmpty) {
-          await supabase.from('profiles').update({'username': uname}).eq('id', res.user!.id);
-        }
+        await supabase.auth.signUp(email: email, password: password);
       }
       if (mounted) {
         Navigator.of(context).pushReplacement(
@@ -180,12 +175,11 @@ class _AuthScreenState extends State<AuthScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: SafeArea(
-        child: SingleChildScrollView(
+        child: Padding(
           padding: const EdgeInsets.all(24.0),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const SizedBox(height: 40),
               const Icon(Icons.flash_on_rounded, size: 80, color: Color(0xFF5288C1)),
               const SizedBox(height: 12),
               const Text('Flashgram', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
@@ -197,18 +191,6 @@ class _AuthScreenState extends State<AuthScreen> {
                 style: const TextStyle(color: Color(0xFF6C7883)),
               ),
               const SizedBox(height: 28),
-              if (!_isLogin) ...[
-                TextField(
-                  controller: _usernameController,
-                  decoration: InputDecoration(
-                    hintText: '@username (например, alex)',
-                    filled: true,
-                    fillColor: const Color(0xFF17212B),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                  ),
-                ),
-                const SizedBox(height: 14),
-              ],
               TextField(
                 controller: _emailController,
                 keyboardType: TextInputType.emailAddress,
