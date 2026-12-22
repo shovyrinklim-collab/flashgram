@@ -411,6 +411,7 @@ class _AuthScreenState extends State<AuthScreen> {
             'id': user.id,
             'email': email,
             'username': uname,
+            'coins': 100,
           });
         }
       }
@@ -572,7 +573,6 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 }
-
 class MainHomeScreen extends StatefulWidget {
   final AppSettings settings;
   const MainHomeScreen({super.key, required this.settings});
@@ -620,6 +620,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
             'id': _myId,
             'email': email,
             'username': fallbackName,
+            'coins': 100,
           })
           .select()
           .single();
@@ -821,15 +822,23 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                             final uname =
                                 user['username']?.toString() ?? 'user';
                             final email = user['email']?.toString() ?? '';
+                            final av = user['avatar_url']?.toString();
                             return ListTile(
                               leading: CircleAvatar(
                                 backgroundColor: const Color(0xFF2AABEE),
-                                child: Text(
-                                  uname.isNotEmpty
-                                      ? uname[0].toUpperCase()
-                                      : '?',
-                                  style: const TextStyle(color: Colors.white),
-                                ),
+                                backgroundImage: (av != null && av.isNotEmpty)
+                                    ? NetworkImage(av)
+                                    : null,
+                                child: (av == null || av.isEmpty)
+                                    ? Text(
+                                        uname.isNotEmpty
+                                            ? uname[0].toUpperCase()
+                                            : '?',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : null,
                               ),
                               title: Text('@$uname'),
                               subtitle: Text(email),
@@ -944,6 +953,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
     final s = widget.settings;
     final myUsername = _myProfile?['username']?.toString() ?? 'user';
     final myCoins = _myProfile?['coins'] ?? 0;
+    final myAvatarUrl = _myProfile?['avatar_url']?.toString();
 
     return Scaffold(
       appBar: AppBar(
@@ -993,14 +1003,22 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
               ),
               currentAccountPicture: CircleAvatar(
                 backgroundColor: Colors.white,
-                child: Text(
-                  myUsername.isNotEmpty ? myUsername[0].toUpperCase() : 'F',
-                  style: const TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF2AABEE),
-                  ),
-                ),
+                backgroundImage:
+                    (myAvatarUrl != null && myAvatarUrl.isNotEmpty)
+                        ? NetworkImage(myAvatarUrl)
+                        : null,
+                child: (myAvatarUrl == null || myAvatarUrl.isEmpty)
+                    ? Text(
+                        myUsername.isNotEmpty
+                            ? myUsername[0].toUpperCase()
+                            : 'F',
+                        style: const TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF2AABEE),
+                        ),
+                      )
+                    : null,
               ),
               accountName: Text(
                 '@$myUsername',
@@ -1181,6 +1199,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
     );
   }
 }
+
 class ChatRoomScreen extends StatefulWidget {
   final String chatId;
   final Map<String, dynamic> peer;
@@ -2168,7 +2187,6 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     );
   }
 }
-
 class PeerProfileScreen extends StatefulWidget {
   final Map<String, dynamic> peer;
   final AppSettings settings;
@@ -2552,6 +2570,8 @@ class ProfileSettingsScreen extends StatefulWidget {
 class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   late TextEditingController _usernameCtrl;
   bool _saving = false;
+  bool _uploadingAvatar = false;
+  String? _avatarUrl;
 
   String get _myId => supabase.auth.currentUser!.id;
 
@@ -2561,6 +2581,62 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     _usernameCtrl = TextEditingController(
       text: widget.profile?['username']?.toString() ?? '',
     );
+    _avatarUrl = widget.profile?['avatar_url']?.toString();
+  }
+
+  Future<void> _pickAndUploadAvatar() async {
+    final s = widget.settings;
+    final picker = ImagePicker();
+    final file = await picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 512,
+      maxHeight: 512,
+      imageQuality: 85,
+    );
+    if (file == null) return;
+
+    setState(() => _uploadingAvatar = true);
+    try {
+      final bytes = await file.readAsBytes();
+      final ext = file.name.split('.').last.toLowerCase();
+      final safeExt = (ext == 'png' || ext == 'webp') ? ext : 'jpg';
+      final path =
+          '$_myId/avatar_${DateTime.now().millisecondsSinceEpoch}.$safeExt';
+
+      await supabase.storage.from('avatars').uploadBinary(
+            path,
+            bytes,
+            fileOptions: FileOptions(
+              contentType: 'image/$safeExt',
+              upsert: true,
+            ),
+          );
+
+      final publicUrl = supabase.storage.from('avatars').getPublicUrl(path);
+
+      await supabase
+          .from('profiles')
+          .update({'avatar_url': publicUrl})
+          .eq('id', _myId);
+
+      await widget.onUpdated();
+      if (mounted) {
+        setState(() => _avatarUrl = publicUrl);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(s.t('Аватарка обновлена!', 'Avatar updated!')),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка загрузки фото: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _uploadingAvatar = false);
+    }
   }
 
   Future<void> _saveUsername() async {
@@ -2669,6 +2745,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final s = widget.settings;
+    final uname = _usernameCtrl.text.trim();
     return AnimatedBuilder(
       animation: s,
       builder: (context, _) {
@@ -2679,6 +2756,66 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           body: ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              Center(
+                child: Column(
+                  children: [
+                    GestureDetector(
+                      onTap: _uploadingAvatar ? null : _pickAndUploadAvatar,
+                      child: Stack(
+                        alignment: Alignment.bottomRight,
+                        children: [
+                          CircleAvatar(
+                            radius: 50,
+                            backgroundColor: const Color(0xFF2AABEE),
+                            backgroundImage: (_avatarUrl != null &&
+                                    _avatarUrl!.isNotEmpty)
+                                ? NetworkImage(_avatarUrl!)
+                                : null,
+                            child: _uploadingAvatar
+                                ? const CircularProgressIndicator(
+                                    color: Colors.white,
+                                  )
+                                : (_avatarUrl == null || _avatarUrl!.isEmpty)
+                                    ? Text(
+                                        uname.isNotEmpty
+                                            ? uname[0].toUpperCase()
+                                            : 'F',
+                                        style: const TextStyle(
+                                          fontSize: 36,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : null,
+                          ),
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF2AABEE),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.camera_alt,
+                              color: Colors.white,
+                              size: 18,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed:
+                          _uploadingAvatar ? null : _pickAndUploadAvatar,
+                      icon: const Icon(Icons.photo_library_outlined, size: 18),
+                      label: Text(
+                        s.t('Сменить фото профиля', 'Change Profile Photo'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
               TextField(
                 controller: _usernameCtrl,
                 decoration: InputDecoration(
