@@ -6,9 +6,10 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+const String _kProjectRef = 'ljmoejwbzymyjsfqincl';
 const String kSupabaseUrl = String.fromEnvironment(
   'SUPABASE_URL',
-  defaultValue: 'https://supabase.co',
+  defaultValue: 'https://$_kProjectRef.supabase.co',
 );
 
 const String kSupabaseAnonKey = String.fromEnvironment(
@@ -371,7 +372,10 @@ class _AuthScreenState extends State<AuthScreen> {
     final s = widget.settings;
     final email = _emailCtrl.text.trim();
     final password = _passwordCtrl.text.trim();
-    final rawUsername = _usernameCtrl.text.trim().replaceAll('@', '');
+    final rawUsername = _usernameCtrl.text
+        .trim()
+        .replaceAll('@', '')
+        .replaceAll(RegExp(r'\s+'), '_');
 
     if (email.isEmpty || password.length < 6) {
       _showSnack(
@@ -2561,7 +2565,10 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
 
   Future<void> _saveUsername() async {
     final s = widget.settings;
-    final clean = _usernameCtrl.text.trim().replaceAll('@', '');
+    final clean = _usernameCtrl.text
+        .trim()
+        .replaceAll('@', '')
+        .replaceAll(RegExp(r'\s+'), '_');
     if (clean.length < 3) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
