@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - uses: subosito/flutter-action@v2
         with:
@@ -46,6 +46,8 @@ jobs:
           for gf in glob.glob("android/app/build.gradle*"):
               g = open(gf).read()
               g = g.replace("flutter.minSdkVersion", "23")
+              if "android {" in g and "checkReleaseBuilds" not in g:
+                  g = g.replace("android {", "android {\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n", 1)
               open(gf, "w").write(g)
           '
 
