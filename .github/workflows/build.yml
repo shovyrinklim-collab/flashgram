@@ -24,7 +24,13 @@ jobs:
           python3 -c '
           p = "ios/Runner.xcodeproj/project.pbxproj"
           s = open(p).read()
-          s = s.replace("PRODUCT_BUNDLE_IDENTIFIER =", "CODE_SIGNING_ALLOWED = NO;\n\t\t\t\tCODE_SIGNING_REQUIRED = NO;\n\t\t\t\tCODE_SIGN_IDENTITY = \"\";\n\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER =")
+          patch = """DEVELOPMENT_TEAM = 0000000000;
+          				CODE_SIGN_STYLE = Manual;
+          				CODE_SIGNING_ALLOWED = NO;
+          				CODE_SIGNING_REQUIRED = NO;
+          				CODE_SIGN_IDENTITY = "";
+          				PRODUCT_BUNDLE_IDENTIFIER ="""
+          s = s.replace("PRODUCT_BUNDLE_IDENTIFIER =", patch)
           open(p, "w").write(s)
           '
           flutter pub get
