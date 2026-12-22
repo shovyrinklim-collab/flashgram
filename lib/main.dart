@@ -1,1296 +1,1861 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-final String supabaseUrl = Uri.https('ljmoejwbzymyjsfqincl.supabase.co').toString();
-const String supabaseAnonKey = 'sb_publishable_OjMKqSmebPmvEvL_Y-wWcw_9xoF8yVT';
+const String kSupabaseUrl = String.fromEnvironment(
+  'SUPABASE_URL',
+  defaultValue: 'https://supabase.co',
+);
+
+const String kSupabaseAnonKey = String.fromEnvironment(
+  'SUPABASE_ANON_KEY',
+  defaultValue: 'sb_publishable_OjMKqSmebPmvEvL_Y-wWcw_9xoF8yVT',
+);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Supabase.initialize(
-    url: supabaseUrl,
-    anonKey: supabaseAnonKey,
+    url: kSupabaseUrl,
+    anonKey: kSupabaseAnonKey,
   );
-  runApp(const FlashgramApp());
+  final prefs = await SharedPreferences.getInstance();
+  runApp(FlashgramApp(prefs: prefs));
 }
 
-final supabase = Supabase.instance.client;
+SupabaseClient get supabase => Supabase.instance.client;
 
 class AppSettings extends ChangeNotifier {
-  String lang = 'ru';
-  String? pinCode;
-  String themeMode = 'blue';
-  String chatWallpaper = 'default';
-  String? customWallpaperPath;
+  final SharedPreferences prefs;
 
-  void setLang(String newLang) {
-    lang = newLang;
+  AppSettings(this.prefs) {
+    _themeName = prefs.getString('fg_theme') ?? 'blue';
+    _lang = prefs.getString('fg_lang') ?? 'ru';
+    _wallpaperPath = prefs.getString('fg_wallpaper');
+    _pinCode = prefs.getString('fg_pin');
+  }
+
+  String _themeName = 'blue';
+  String _lang = 'ru';
+  String? _wallpaperPath;
+  String? _pinCode;
+
+  String get themeName => _themeName;
+  String get lang => _lang;
+  String? get wallpaperPath => _wallpaperPath;
+  String? get pinCode => _pinCode;
+  bool get hasPin => _pinCode != null && _pinCode!.length == 4;
+
+  void setTheme(String value) {
+    _themeName = value;
+    prefs.setString('fg_theme', value);
+    notifyListeners();
+  }
+
+  void setLang(String value) {
+    _lang = value;
+    prefs.setString('fg_lang', value);
+    notifyListeners();
+  }
+
+  void setWallpaper(String? path) {
+    _wallpaperPath = path;
+    if (path == null) {
+      prefs.remove('fg_wallpaper');
+    } else {
+      prefs.setString('fg_wallpaper', path);
+    }
     notifyListeners();
   }
 
   void setPin(String? pin) {
-    pinCode = pin;
+    _pinCode = pin;
+    if (pin == null || pin.isEmpty) {
+      prefs.remove('fg_pin');
+    } else {
+      prefs.setString('fg_pin', pin);
+    }
     notifyListeners();
   }
 
-  void setTheme(String mode) {
-    themeMode = mode;
-    notifyListeners();
-  }
+  String t(String ru, String en) => _lang == 'en' ? en : ru;
 
-  void setWallpaper(String wp) {
-    chatWallpaper = wp;
-    if (wp != 'custom') customWallpaperPath = null;
-    notifyListeners();
-  }
-
-  void setCustomWallpaper(String path) {
-    customWallpaperPath = path;
-    chatWallpaper = 'custom';
-    notifyListeners();
-  }
-
-  String t(String ru, String en) => lang == 'ru' ? ru : en;
-
-  bool get isLight => themeMode == 'light';
-
-  Color get scaffoldBg {
-    switch (themeMode) {
+  ThemeData get themeData {
+    switch (_themeName) {
       case 'amoled':
-        return const Color(0xFF000000);
-      case 'light':
-        return const Color(0xFFF0F2F5);
-      case 'purple':
-        return const Color(0xFF120D1D);
-      default:
-        return const Color(0xFF0E1621);
-    }
-  }
-
-  Color get surfaceBg {
-    switch (themeMode) {
-      case 'amoled':
-        return const Color(0xFF121212);
-      case 'light':
-        return const Color(0xFFFFFFFF);
-      case 'purple':
-        return const Color(0xFF1E1630);
-      default:
-        return const Color(0xFF17212B);
-    }
-  }
-
-  Color get accentColor {
-    switch (themeMode) {
-      case 'purple':
-        return const Color(0xFF9B6BFF);
-      default:
-        return const Color(0xFF5288C1);
-    }
-  }
-
-  Color get myBubbleColor {
-    switch (themeMode) {
-      case 'amoled':
-        return const Color(0xFF262626);
-      case 'light':
-        return const Color(0xFF5288C1);
-      case 'purple':
-        return const Color(0xFF5B3A9E);
-      default:
-        return const Color(0xFF2B5278);
-    }
-  }
-
-  BoxDecoration get chatBackgroundDecoration {
-    if (chatWallpaper == 'custom' && customWallpaperPath != null && File(customWallpaperPath!).existsSync()) {
-      return BoxDecoration(
-        image: DecorationImage(
-          image: FileImage(File(customWallpaperPath!)),
-          fit: BoxFit.cover,
-        ),
-      );
-    }
-    switch (chatWallpaper) {
-      case 'space':
-        return const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF090D16), Color(0xFF1A237E)],
+        return ThemeData(
+          brightness: Brightness.dark,
+          scaffoldBackgroundColor: const Color(0xFF000000),
+          primaryColor: const Color(0xFF2AABEE),
+          colorScheme: const ColorScheme.dark(
+            primary: Color(0xFF2AABEE),
+            secondary: Color(0xFF2AABEE),
+            surface: Color(0xFF101010),
           ),
-        );
-      case 'emerald':
-        return const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFF071A15), Color(0xFF133B30)],
+          appBarTheme: const AppBarTheme(
+            backgroundColor: Color(0xFF0B0B0B),
+            elevation: 0,
           ),
+          cardColor: const Color(0xFF121212),
+          useMaterial3: true,
         );
-      case 'sunset':
-        return const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF230E24), Color(0xFF4A192C)],
+      case 'light':
+        return ThemeData(
+          brightness: Brightness.light,
+          scaffoldBackgroundColor: const Color(0xFFF3F6FA),
+          primaryColor: const Color(0xFF2AABEE),
+          colorScheme: const ColorScheme.light(
+            primary: Color(0xFF2AABEE),
+            secondary: Color(0xFF229ED9),
+            surface: Colors.white,
           ),
+          appBarTheme: const AppBarTheme(
+            backgroundColor: Color(0xFF2AABEE),
+            foregroundColor: Colors.white,
+            elevation: 0,
+          ),
+          cardColor: Colors.white,
+          useMaterial3: true,
         );
+      case 'purple':
+        return ThemeData(
+          brightness: Brightness.dark,
+          scaffoldBackgroundColor: const Color(0xFF130F26),
+          primaryColor: const Color(0xFF9B6BFF),
+          colorScheme: const ColorScheme.dark(
+            primary: Color(0xFF9B6BFF),
+            secondary: Color(0xFFC084FC),
+            surface: Color(0xFF1E1938),
+          ),
+          appBarTheme: const AppBarTheme(
+            backgroundColor: Color(0xFF1B1533),
+            elevation: 0,
+          ),
+          cardColor: const Color(0xFF211B3D),
+          useMaterial3: true,
+        );
+      case 'blue':
       default:
-        return BoxDecoration(color: scaffoldBg);
+        return ThemeData(
+          brightness: Brightness.dark,
+          scaffoldBackgroundColor: const Color(0xFF0E1621),
+          primaryColor: const Color(0xFF2AABEE),
+          colorScheme: const ColorScheme.dark(
+            primary: Color(0xFF2AABEE),
+            secondary: Color(0xFF5288C1),
+            surface: Color(0xFF17212B),
+          ),
+          appBarTheme: const AppBarTheme(
+            backgroundColor: Color(0xFF17212B),
+            elevation: 0,
+          ),
+          cardColor: const Color(0xFF17212B),
+          useMaterial3: true,
+        );
     }
   }
 }
 
-final appSettings = AppSettings();
-
 class FlashgramApp extends StatefulWidget {
-  const FlashgramApp({super.key});
+  final SharedPreferences prefs;
+  const FlashgramApp({super.key, required this.prefs});
 
   @override
   State<FlashgramApp> createState() => _FlashgramAppState();
 }
 
 class _FlashgramAppState extends State<FlashgramApp> {
+  late final AppSettings settings;
+  bool _unlocked = false;
+
   @override
   void initState() {
     super.initState();
-    appSettings.addListener(() {
-      if (mounted) setState(() {});
-    });
+    settings = AppSettings(widget.prefs);
+    _unlocked = !settings.hasPin;
   }
 
   @override
   Widget build(BuildContext context) {
-    final base = appSettings.isLight ? ThemeData.light() : ThemeData.dark();
-    return MaterialApp(
-      title: 'Flashgram',
-      debugShowCheckedModeBanner: false,
-      theme: base.copyWith(
-        scaffoldBackgroundColor: appSettings.scaffoldBg,
-        primaryColor: appSettings.accentColor,
-        appBarTheme: AppBarTheme(
-          backgroundColor: appSettings.surfaceBg,
-          foregroundColor: appSettings.isLight ? Colors.black87 : Colors.white,
-          elevation: 0,
-        ),
-        elevatedButtonTheme: ElevatedButtonThemeData(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: appSettings.accentColor,
-            foregroundColor: Colors.white,
-          ),
-        ),
-        bottomNavigationBarTheme: BottomNavigationBarThemeData(
-          backgroundColor: appSettings.surfaceBg,
-          selectedItemColor: appSettings.accentColor,
-          unselectedItemColor: const Color(0xFF6C7883),
-          type: BottomNavigationBarType.fixed,
-        ),
-        colorScheme: base.colorScheme.copyWith(
-          primary: appSettings.accentColor,
-          onPrimary: Colors.white,
-          surface: appSettings.surfaceBg,
-        ),
-      ),
-      home: supabase.auth.currentSession == null
-          ? const AuthScreen()
-          : (appSettings.pinCode != null ? const PinLockScreen() : const HomeScreen()),
+    return AnimatedBuilder(
+      animation: settings,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'Flashgram',
+          debugShowCheckedModeBanner: false,
+          theme: settings.themeData,
+          home: !_unlocked
+              ? PinLockScreen(
+                  settings: settings,
+                  onUnlocked: () => setState(() => _unlocked = true),
+                )
+              : AuthGate(settings: settings),
+        );
+      },
     );
   }
 }
 
 class PinLockScreen extends StatefulWidget {
-  const PinLockScreen({super.key});
+  final AppSettings settings;
+  final VoidCallback onUnlocked;
+  const PinLockScreen({
+    super.key,
+    required this.settings,
+    required this.onUnlocked,
+  });
 
   @override
   State<PinLockScreen> createState() => _PinLockScreenState();
 }
 
 class _PinLockScreenState extends State<PinLockScreen> {
-  final _pinCtrl = TextEditingController();
+  String _input = '';
+  String _error = '';
+
+  void _onDigit(String digit) {
+    if (_input.length >= 4) return;
+    setState(() {
+      _error = '';
+      _input += digit;
+    });
+    if (_input.length == 4) {
+      if (_input == widget.settings.pinCode) {
+        widget.onUnlocked();
+      } else {
+        setState(() {
+          _error = widget.settings.t('Неверный PIN-код', 'Wrong PIN code');
+          _input = '';
+        });
+      }
+    }
+  }
+
+  void _onBackspace() {
+    if (_input.isEmpty) return;
+    setState(() {
+      _input = _input.substring(0, _input.length - 1);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final s = widget.settings;
     return Scaffold(
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.lock_outline, size: 64, color: appSettings.accentColor),
-              const SizedBox(height: 16),
-              Text(appSettings.t('Введите код-пароль', 'Enter Passcode'),
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _pinCtrl,
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                maxLength: 4,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 24, letterSpacing: 12),
-                decoration: InputDecoration(
-                  filled: true,
-                  fillColor: appSettings.surfaceBg,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                ),
-                onChanged: (val) {
-                  if (val == appSettings.pinCode) {
-                    Navigator.of(context).pushReplacement(
-                      MaterialPageRoute(builder: (_) => const HomeScreen()),
-                    );
-                  }
-                },
-              ),
+      body: SafeArea(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.lock_outline, size: 54, color: Color(0xFF2AABEE)),
+            const SizedBox(height: 16),
+            Text(
+              s.t('Введите PIN-код Flashgram', 'Enter Flashgram PIN'),
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: List.generate(4, (index) {
+                final filled = index < _input.length;
+                return Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 10),
+                  width: 16,
+                  height: 16,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: filled
+                        ? Theme.of(context).colorScheme.primary
+                        : Colors.grey.withOpacity(0.35),
+                  ),
+                );
+              }),
+            ),
+            if (_error.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(_error, style: const TextStyle(color: Colors.redAccent)),
             ],
-          ),
+            const SizedBox(height: 36),
+            for (final row in [
+              ['1', '2', '3'],
+              ['4', '5', '6'],
+              ['7', '8', '9'],
+              ['', '0', 'del'],
+            ])
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: row.map((key) {
+                    if (key.isEmpty) {
+                      return const SizedBox(width: 84, height: 64);
+                    }
+                    if (key == 'del') {
+                      return SizedBox(
+                        width: 84,
+                        height: 64,
+                        child: IconButton(
+                          onPressed: _onBackspace,
+                          icon: const Icon(Icons.backspace_outlined),
+                        ),
+                      );
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: SizedBox(
+                        width: 64,
+                        height: 64,
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            shape: const CircleBorder(),
+                            padding: EdgeInsets.zero,
+                          ),
+                          onPressed: () => _onDigit(key),
+                          child: Text(
+                            key,
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+          ],
         ),
       ),
     );
   }
 }
 
+class AuthGate extends StatelessWidget {
+  final AppSettings settings;
+  const AuthGate({super.key, required this.settings});
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<AuthState>(
+      stream: supabase.auth.onAuthStateChange,
+      builder: (context, snapshot) {
+        final session = supabase.auth.currentSession;
+        if (session == null) {
+          return AuthScreen(settings: settings);
+        }
+        return MainHomeScreen(settings: settings);
+      },
+    );
+  }
+}
+
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key});
+  final AppSettings settings;
+  const AuthScreen({super.key, required this.settings});
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
 }
 
 class _AuthScreenState extends State<AuthScreen> {
-  final _emailController = TextEditingController();
-  final _passwordController = TextEditingController();
+  final _emailCtrl = TextEditingController();
+  final _passwordCtrl = TextEditingController();
+  final _usernameCtrl = TextEditingController();
   bool _isLogin = true;
   bool _loading = false;
 
   Future<void> _submit() async {
+    final s = widget.settings;
+    final email = _emailCtrl.text.trim();
+    final password = _passwordCtrl.text.trim();
+    final rawUsername = _usernameCtrl.text.trim().replaceAll('@', '');
+
+    if (email.isEmpty || password.length < 6) {
+      _showSnack(
+        s.t(
+          'Введите email и пароль (минимум 6 символов)',
+          'Enter email and password (min 6 chars)',
+        ),
+      );
+      return;
+    }
+
     setState(() => _loading = true);
     try {
-      final email = _emailController.text.trim();
-      final password = _passwordController.text.trim();
       if (_isLogin) {
-        await supabase.auth.signInWithPassword(email: email, password: password);
+        await supabase.auth.signInWithPassword(
+          email: email,
+          password: password,
+        );
       } else {
-        final res = await supabase.auth.signUp(email: email, password: password);
-        if (res.user != null) {
+        final res = await supabase.auth.signUp(
+          email: email,
+          password: password,
+          data: {
+            if (rawUsername.isNotEmpty) 'username': rawUsername,
+          },
+        );
+        final user = res.user;
+        if (user != null) {
+          final uname = rawUsername.isNotEmpty
+              ? rawUsername
+              : 'user_${user.id.substring(0, 6)}';
           await supabase.from('profiles').upsert({
-            'id': res.user!.id,
+            'id': user.id,
             'email': email,
-            'coins_balance': 100,
+            'username': uname,
           });
         }
       }
-      if (mounted) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const HomeScreen()),
-        );
-      }
+    } on AuthException catch (e) {
+      _showSnack(e.message);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.redAccent),
-        );
-      }
+      _showSnack(e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.flash_on_rounded, size: 80, color: appSettings.accentColor),
-              const SizedBox(height: 12),
-              const Text('Flashgram', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              Text(
-                _isLogin
-                    ? appSettings.t('Вход в аккаунт', 'Sign In')
-                    : appSettings.t('Регистрация (+100 монет бонусом)', 'Sign Up (+100 bonus coins)'),
-                style: const TextStyle(color: Color(0xFF6C7883)),
-              ),
-              const SizedBox(height: 28),
-              TextField(
-                controller: _emailController,
-                keyboardType: TextInputType.emailAddress,
-                decoration: InputDecoration(
-                  hintText: 'Email',
-                  filled: true,
-                  fillColor: appSettings.surfaceBg,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _passwordController,
-                obscureText: true,
-                decoration: InputDecoration(
-                  hintText: appSettings.t('Пароль', 'Password'),
-                  filled: true,
-                  fillColor: appSettings.surfaceBg,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                ),
-              ),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
-                  onPressed: _loading ? null : _submit,
-                  child: _loading
-                      ? const CircularProgressIndicator(color: Colors.white)
-                      : Text(
-                          _isLogin ? appSettings.t('Войти', 'Log In') : appSettings.t('Создать аккаунт', 'Create Account'),
-                          style: const TextStyle(fontSize: 16),
-                        ),
-                ),
-              ),
-              TextButton(
-                onPressed: () => setState(() => _isLogin = !_isLogin),
-                child: Text(
-                  _isLogin
-                      ? appSettings.t('Нет аккаунта? Зарегистрироваться', 'No account? Sign Up')
-                      : appSettings.t('Уже есть аккаунт? Войти', 'Have an account? Log In'),
-                  style: TextStyle(color: appSettings.accentColor),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+  void _showSnack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
-}
-
-class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
-}
-
-class _HomeScreenState extends State<HomeScreen> {
-  int _currentIndex = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    appSettings.addListener(() {
-      if (mounted) setState(() {});
-    });
+  void dispose() {
+    _emailCtrl.dispose();
+    _passwordCtrl.dispose();
+    _usernameCtrl.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final pages = const [
-      ChatsTab(),
-      SettingsAndProfileTab(),
-    ];
-
+    final s = widget.settings;
     return Scaffold(
-      body: pages[_currentIndex],
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _currentIndex,
-        onTap: (index) => setState(() => _currentIndex = index),
-        items: [
-          BottomNavigationBarItem(icon: const Icon(Icons.chat_bubble_rounded), label: appSettings.t('Чаты', 'Chats')),
-          BottomNavigationBarItem(icon: const Icon(Icons.settings), label: appSettings.t('Настройки', 'Settings')),
-        ],
-      ),
-    );
-  }
-}
-
-class ChatsTab extends StatefulWidget {
-  const ChatsTab({super.key});
-
-  @override
-  State<ChatsTab> createState() => _ChatsTabState();
-}
-
-class _ChatsTabState extends State<ChatsTab> {
-  List<Map<String, dynamic>> _chats = [];
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadChats();
-  }
-
-  Future<void> _loadChats() async {
-    final myId = supabase.auth.currentUser?.id;
-    if (myId == null) return;
-    if (mounted) setState(() => _loading = true);
-
-    try {
-      final memberships = await supabase
-          .from('chat_members')
-          .select('chat_id, is_pinned')
-          .eq('user_id', myId);
-
-      List<Map<String, dynamic>> loaded = [];
-      for (var m in memberships) {
-        final chatId = m['chat_id'];
-        final otherMember = await supabase
-            .from('chat_members')
-            .select('user_id, profiles(id, username, email, full_name)')
-            .eq('chat_id', chatId)
-            .neq('user_id', myId)
-            .maybeSingle();
-
-        final profile = otherMember?['profiles'];
-        loaded.add({
-          'chat_id': chatId,
-          'is_pinned': m['is_pinned'] ?? false,
-          'other_user': profile,
-        });
-      }
-
-      loaded.sort((a, b) => (b['is_pinned'] ? 1 : 0).compareTo(a['is_pinned'] ? 1 : 0));
-      if (mounted) {
-        setState(() {
-          _chats = loaded;
-          _loading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _togglePin(String chatId, bool current) async {
-    final myId = supabase.auth.currentUser!.id;
-    await supabase
-        .from('chat_members')
-        .update({'is_pinned': !current})
-        .eq('chat_id', chatId)
-        .eq('user_id', myId);
-    _loadChats();
-  }
-
-  void _openNewChatDialog() {
-    final searchCtrl = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: appSettings.surfaceBg,
-        title: Text(appSettings.t('Найти собеседника', 'Find User')),
-        content: TextField(
-          controller: searchCtrl,
-          decoration: InputDecoration(
-            hintText: appSettings.t('Введите @username или email', 'Enter @username or email'),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(appSettings.t('Отмена', 'Cancel')),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final query = searchCtrl.text.trim().replaceAll('@', '').toLowerCase();
-              Navigator.pop(ctx);
-              if (query.isEmpty) return;
-
-              try {
-                final myId = supabase.auth.currentUser!.id;
-                final found = await supabase
-                    .from('profiles')
-                    .select()
-                    .or('username.ilike.$query,email.ilike.$query')
-                    .neq('id', myId)
-                    .maybeSingle();
-
-                if (found == null) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(appSettings.t('Пользователь не найден в базе', 'User not found')),
-                        backgroundColor: Colors.orangeAccent,
-                      ),
-                    );
-                  }
-                  return;
-                }
-
-                final myChats = await supabase
-                    .from('chat_members')
-                    .select('chat_id')
-                    .eq('user_id', myId);
-                String? existingChatId;
-                for (var c in myChats) {
-                  final checkPeer = await supabase
-                      .from('chat_members')
-                      .select('chat_id')
-                      .eq('chat_id', c['chat_id'])
-                      .eq('user_id', found['id'])
-                      .maybeSingle();
-                  if (checkPeer != null) {
-                    existingChatId = c['chat_id'];
-                    break;
-                  }
-                }
-
-                String targetChatId;
-                if (existingChatId != null) {
-                  targetChatId = existingChatId;
-                } else {
-                  final chat = await supabase.from('chats').insert({'is_group': false}).select().single();
-                  targetChatId = chat['id'];
-                  await supabase.from('chat_members').insert([
-                    {'chat_id': targetChatId, 'user_id': myId},
-                    {'chat_id': targetChatId, 'user_id': found['id']},
-                  ]);
-                }
-
-                await _loadChats();
-                if (mounted) {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => ChatRoomScreen(chatId: targetChatId, peer: found),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 84,
+                  height: 84,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      colors: [Color(0xFF2AABEE), Color(0xFF229ED9)],
                     ),
-                  );
-                }
-              } catch (e) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Ошибка поиска: $e'), backgroundColor: Colors.redAccent),
-                  );
-                }
-              }
-            },
-            child: Text(appSettings.t('Найти', 'Find')),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Flashgram'),
-        actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _loadChats),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _chats.isEmpty
-              ? Center(
-                  child: Text(
-                    appSettings.t(
-                      'Чатов пока нет.\nНажмите на карандаш снизу, чтобы найти друга!',
-                      'No chats yet.\nTap the pencil below to find a friend!',
-                    ),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Color(0xFF6C7883), fontSize: 16),
                   ),
-                )
-              : ListView.separated(
-                  itemCount: _chats.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1),
-                  itemBuilder: (context, i) {
-                    final item = _chats[i];
-                    final peer = item['other_user'] ?? {};
-                    final name = peer['username'] != null ? '@${peer['username']}' : (peer['email'] ?? 'User');
-                    final pinned = item['is_pinned'] == true;
-
-                    return ListTile(
-                      leading: CircleAvatar(
-                        backgroundColor: appSettings.accentColor,
-                        child: Text(name[0].toUpperCase(), style: const TextStyle(color: Colors.white)),
-                      ),
-                      title: Row(
-                        children: [
-                          Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                          if (pinned) ...[
-                            const SizedBox(width: 6),
-                            Icon(Icons.push_pin, size: 16, color: appSettings.accentColor),
-                          ],
-                        ],
-                      ),
-                      subtitle: Text(peer['email'] ?? '', style: const TextStyle(color: Color(0xFF6C7883))),
-                      trailing: IconButton(
-                        icon: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined, color: const Color(0xFF6C7883)),
-                        onPressed: () => _togglePin(item['chat_id'], pinned),
-                      ),
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => ChatRoomScreen(chatId: item['chat_id'], peer: peer),
-                          ),
-                        );
-                      },
-                    );
-                  },
+                  child: const Icon(
+                    Icons.send_rounded,
+                    color: Colors.white,
+                    size: 42,
+                  ),
                 ),
-      floatingActionButton: FloatingActionButton(
-        backgroundColor: appSettings.accentColor,
-        onPressed: _openNewChatDialog,
-        child: const Icon(Icons.edit, color: Colors.white),
-      ),
-    );
-  }
-}
-
-class ChatRoomScreen extends StatefulWidget {
-  final String chatId;
-  final Map<String, dynamic> peer;
-
-  const ChatRoomScreen({super.key, required this.chatId, required this.peer});
-
-  @override
-  State<ChatRoomScreen> createState() => _ChatRoomScreenState();
-}
-
-class _ChatRoomScreenState extends State<ChatRoomScreen> {
-  final _msgCtrl = TextEditingController();
-  bool _isBlocked = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _checkBlock();
-  }
-
-  Future<void> _checkBlock() async {
-    final myId = supabase.auth.currentUser!.id;
-    final peerId = widget.peer['id'];
-    if (peerId == null) return;
-    final res = await supabase
-        .from('blocked_users')
-        .select()
-        .eq('blocker_id', myId)
-        .eq('blocked_id', peerId)
-        .maybeSingle();
-    if (mounted) setState(() => _isBlocked = res != null);
-  }
-
-  Future<void> _toggleBlock() async {
-    final myId = supabase.auth.currentUser!.id;
-    final peerId = widget.peer['id'];
-    if (peerId == null) return;
-    if (_isBlocked) {
-      await supabase.from('blocked_users').delete().eq('blocker_id', myId).eq('blocked_id', peerId);
-    } else {
-      await supabase.from('blocked_users').insert({'blocker_id': myId, 'blocked_id': peerId});
-    }
-    _checkBlock();
-  }
-
-  Future<void> _sendMessage() async {
-    final text = _msgCtrl.text.trim();
-    if (text.isEmpty || _isBlocked) return;
-    _msgCtrl.clear();
-
-    final myId = supabase.auth.currentUser!.id;
-    await supabase.from('messages').insert({
-      'chat_id': widget.chatId,
-      'sender_id': myId,
-      'content': text,
-    });
-  }
-
-  void _showSoon(String feature) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('$feature — добавим в следующем обновлении!')),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final myId = supabase.auth.currentUser!.id;
-    final peerTitle = widget.peer['username'] != null ? '@${widget.peer['username']}' : (widget.peer['email'] ?? 'Чат');
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(peerTitle),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.card_giftcard, color: Colors.amber),
-            onPressed: () {
-              showModalBottomSheet(
-                context: context,
-                backgroundColor: appSettings.surfaceBg,
-                builder: (_) => GiftStoreSheet(defaultRecipient: widget.peer['username'] ?? widget.peer['email'] ?? ''),
-              );
-            },
-          ),
-          IconButton(icon: const Icon(Icons.call), onPressed: () => _showSoon('Аудиозвонки')),
-          IconButton(icon: const Icon(Icons.videocam), onPressed: () => _showSoon('Видеозвонки')),
-          PopupMenuButton<String>(
-            onSelected: (val) {
-              if (val == 'block') _toggleBlock();
-            },
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                value: 'block',
-                child: Text(_isBlocked ? 'Разблокировать' : 'Заблокировать контакт'),
-              ),
-            ],
-          ),
-        ],
-      ),
-      body: Container(
-        decoration: appSettings.chatBackgroundDecoration,
-        child: Column(
-          children: [
-            Expanded(
-              child: StreamBuilder<List<Map<String, dynamic>>>(
-                stream: supabase
-                    .from('messages')
-                    .stream(primaryKey: ['id'])
-                    .eq('chat_id', widget.chatId)
-                    .order('created_at', ascending: true),
-                builder: (context, snapshot) {
-                  if (!snapshot.hasData) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  final msgs = snapshot.data!;
-                  return ListView.builder(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: msgs.length,
-                    itemBuilder: (context, i) {
-                      final m = msgs[i];
-                      final isMe = m['sender_id'] == myId;
-                      return Align(
-                        alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(vertical: 4),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
-                          decoration: BoxDecoration(
-                            color: isMe ? appSettings.myBubbleColor : appSettings.surfaceBg.withOpacity(0.92),
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Text(
-                            m['content'] ?? '',
-                            style: TextStyle(
+                const SizedBox(height: 16),
+                const Text(
+                  'Flashgram',
+                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _isLogin
+                      ? s.t('Вход в аккаунт', 'Sign in to your account')
+                      : s.t(
+                          'Регистрация (+100 монет бонус)',
+                          'Sign up (+100 coins bonus)',
+                        ),
+                  style: TextStyle(color: Colors.grey.shade400),
+                ),
+                const SizedBox(height: 28),
+                if (!_isLogin) ...[
+                  TextField(
+                    controller: _usernameCtrl,
+                    decoration: InputDecoration(
+                      labelText:
+                          s.t('Никнейм (@username)', 'Username (@username)'),
+                      prefixIcon: const Icon(Icons.alternate_email),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                TextField(
+                  controller: _emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: InputDecoration(
+                    labelText: 'Email',
+                    prefixIcon: const Icon(Icons.email_outlined),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _passwordCtrl,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    labelText: s.t('Пароль', 'Password'),
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 22),
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2AABEE),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: _loading ? null : _submit,
+                    child: _loading
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Text(
+                            _isLogin
+                                ? s.t('Войти', 'Sign In')
+                                : s.t('Создать аккаунт', 'Create Account'),
+                            style: const TextStyle(
                               fontSize: 16,
-                              color: isMe ? Colors.white : (appSettings.isLight ? Colors.black87 : Colors.white),
+                              fontWeight: FontWeight.bold,
                             ),
                           ),
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-            if (_isBlocked)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                color: Colors.redAccent.withOpacity(0.2),
-                child: const Text('Вы заблокировали этот контакт', textAlign: TextAlign.center),
-              )
-            else
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                color: appSettings.surfaceBg,
-                child: SafeArea(
-                  child: Row(
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.attach_file, color: Color(0xFF6C7883)),
-                        onPressed: () => _showSoon('Отправка фото и файлов'),
-                      ),
-                      Expanded(
-                        child: TextField(
-                          controller: _msgCtrl,
-                          decoration: InputDecoration(
-                            hintText: appSettings.t('Сообщение...', 'Message...'),
-                            border: InputBorder.none,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextButton(
+                  onPressed: () => setState(() => _isLogin = !_isLogin),
+                  child: Text(
+                    _isLogin
+                        ? s.t(
+                            'Нет аккаунта? Зарегистрироваться',
+                            'No account? Sign up',
+                          )
+                        : s.t(
+                            'Уже есть аккаунт? Войти',
+                            'Have an account? Sign in',
                           ),
-                          onSubmitted: (_) => _sendMessage(),
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.mic, color: Color(0xFF6C7883)),
-                        onPressed: () => _showSoon('Голосовые и видеокружки'),
-                      ),
-                      IconButton(
-                        icon: Icon(Icons.send, color: appSettings.accentColor),
-                        onPressed: _sendMessage,
-                      ),
-                    ],
                   ),
                 ),
-              ),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-class GiftStoreSheet extends StatelessWidget {
-  final String defaultRecipient;
-  final VoidCallback? onGiftSent;
-
-  const GiftStoreSheet({super.key, this.defaultRecipient = '', this.onGiftSent});
-
-  static const List<Map<String, dynamic>> catalog = [
-    {'id': '11111111-1111-1111-1111-111111111111', 'name': 'Плюшевый мишка', 'icon': '🧸', 'price': 15},
-    {'id': '22222222-2222-2222-2222-222222222222', 'name': 'Красное сердце', 'icon': '❤️', 'price': 15},
-    {'id': '33333333-3333-3333-3333-333333333333', 'name': 'Букет цветов', 'icon': '💐', 'price': 25},
-    {'id': '44444444-4444-4444-4444-444444444444', 'name': 'Праздничный торт', 'icon': '🎂', 'price': 50},
-    {'id': '55555555-5555-5555-5555-555555555555', 'name': 'Ракета Flashgram', 'icon': '🚀', 'price': 50},
-    {'id': '66666666-6666-6666-6666-666666666666', 'name': 'Золотая корона', 'icon': '👑', 'price': 100},
-  ];
-
-  void _confirmGift(BuildContext context, Map<String, dynamic> gift) {
-    final toCtrl = TextEditingController(text: defaultRecipient);
-    final noteCtrl = TextEditingController();
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: appSettings.surfaceBg,
-        title: Text('${gift['icon']} ${gift['name']} (${gift['price']} монет)'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: toCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Кому (@username или email)',
-                hintText: 'Пусто = купить себе в профиль',
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: noteCtrl,
-              decoration: const InputDecoration(labelText: 'Подпись к подарку'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
-          ElevatedButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              try {
-                final myId = supabase.auth.currentUser!.id;
-                final me = await supabase.from('profiles').select().eq('id', myId).single();
-                final balance = (me['coins_balance'] ?? 0) as int;
-                final price = gift['price'] as int;
-
-                if (balance < price) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Недостаточно монет!'), backgroundColor: Colors.redAccent),
-                    );
-                  }
-                  return;
-                }
-
-                String recipientId = myId;
-                final target = toCtrl.text.trim().replaceAll('@', '').toLowerCase();
-                if (target.isNotEmpty) {
-                  final peer = await supabase
-                      .from('profiles')
-                      .select()
-                      .or('username.ilike.$target,email.ilike.$target')
-                      .maybeSingle();
-                  if (peer == null) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Получатель не найден')),
-                      );
-                    }
-                    return;
-                  }
-                  recipientId = peer['id'];
-                }
-
-                await supabase
-                    .from('profiles')
-                    .update({'coins_balance': balance - price})
-                    .eq('id', myId);
-
-                await supabase.from('user_gifts').insert({
-                  'user_id': recipientId,
-                  'sender_id': myId,
-                  'gift_id': gift['id'],
-                  'message_text': noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
-                });
-
-                onGiftSent?.call();
-                if (context.mounted) {
-                  Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('${gift['icon']} Подарок отправлен!')),
-                  );
-                }
-              } catch (e) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.redAccent),
-                  );
-                }
-              }
-            },
-            child: const Text('Отправить'),
-          ),
-        ],
-      ),
-    );
-  }
+class MainHomeScreen extends StatefulWidget {
+  final AppSettings settings;
+  const MainHomeScreen({super.key, required this.settings});
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text('Магазин подарков Flashgram', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 12),
-          GridView.builder(
-            shrinkWrap: true,
-            itemCount: catalog.length,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              childAspectRatio: 0.9,
-              crossAxisSpacing: 8,
-              mainAxisSpacing: 8,
-            ),
-            itemBuilder: (_, i) {
-              final g = catalog[i];
-              return InkWell(
-                onTap: () => _confirmGift(context, g),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: appSettings.scaffoldBg,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(g['icon'], style: const TextStyle(fontSize: 32)),
-                      const SizedBox(height: 4),
-                      Text(g['name'], textAlign: TextAlign.center, style: const TextStyle(fontSize: 12)),
-                      Text('${g['price']} 🪙', style: const TextStyle(color: Colors.amber, fontSize: 12)),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
+  State<MainHomeScreen> createState() => _MainHomeScreenState();
 }
 
-class SettingsAndProfileTab extends StatefulWidget {
-  const SettingsAndProfileTab({super.key});
+class _MainHomeScreenState extends State<MainHomeScreen> {
+  Map<String, dynamic>? _myProfile;
+  List<Map<String, dynamic>> _chats = [];
+  bool _loadingChats = true;
 
-  @override
-  State<SettingsAndProfileTab> createState() => _SettingsAndProfileTabState();
-}
-
-class _SettingsAndProfileTabState extends State<SettingsAndProfileTab> {
-  Map<String, dynamic>? _profile;
-  List<Map<String, dynamic>> _myGifts = [];
+  String get _myId => supabase.auth.currentUser!.id;
 
   @override
   void initState() {
     super.initState();
-    _loadData();
+    _initData();
   }
 
-  Future<void> _loadData() async {
-    final user = supabase.auth.currentUser;
-    if (user == null) return;
+  Future<void> _initData() async {
+    await _ensureMyProfile();
+    await _loadChats();
+  }
+
+  Future<void> _ensureMyProfile() async {
     try {
-      var prof = await supabase.from('profiles').select().eq('id', user.id).maybeSingle();
-      if (prof == null) {
-        prof = await supabase.from('profiles').upsert({
-          'id': user.id,
-          'email': user.email,
-          'coins_balance': 100,
-        }).select().single();
+      final existing = await supabase
+          .from('profiles')
+          .select()
+          .eq('id', _myId)
+          .maybeSingle();
+
+      if (existing != null) {
+        if (mounted) setState(() => _myProfile = existing);
+        return;
       }
-      final gifts = await supabase
-          .from('user_gifts')
-          .select('*, gifts_catalog(*)')
-          .eq('user_id', user.id);
-      if (mounted) {
-        setState(() {
-          _profile = prof;
-          _myGifts = List<Map<String, dynamic>>.from(gifts);
-        });
-      }
+
+      final email = supabase.auth.currentUser?.email ?? '';
+      final fallbackName = 'user_${_myId.substring(0, 6)}';
+      final inserted = await supabase
+          .from('profiles')
+          .upsert({
+            'id': _myId,
+            'email': email,
+            'username': fallbackName,
+          })
+          .select()
+          .single();
+
+      if (mounted) setState(() => _myProfile = inserted);
     } catch (_) {}
   }
 
-  void _editUsername() {
-    final ctrl = TextEditingController(text: _profile?['username'] ?? '');
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: appSettings.surfaceBg,
-        title: Text(appSettings.t('Ваш @username', 'Your @username')),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(
-            prefixText: '@',
-            hintText: 'username',
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(appSettings.t('Отмена', 'Cancel'))),
-          ElevatedButton(
-            onPressed: () async {
-              final raw = ctrl.text.trim().replaceAll('@', '').toLowerCase();
-              Navigator.pop(ctx);
-              if (raw.isEmpty) return;
+  Future<void> _loadChats() async {
+    if (mounted) setState(() => _loadingChats = true);
+    try {
+      final myMemberships = await supabase
+          .from('chat_members')
+          .select('chat_id')
+          .eq('user_id', _myId);
 
-              if (!RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(raw)) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Только латиница, цифры и _, от 3 до 20 символов'),
-                      backgroundColor: Colors.orangeAccent,
-                    ),
-                  );
-                }
-                return;
-              }
+      final chatIds = (myMemberships as List)
+          .map((e) => e['chat_id'].toString())
+          .toSet()
+          .toList();
 
-              try {
-                final user = supabase.auth.currentUser!;
-                final taken = await supabase
-                    .from('profiles')
-                    .select('id')
-                    .eq('username', raw)
-                    .neq('id', user.id)
-                    .maybeSingle();
+      if (chatIds.isEmpty) {
+        if (mounted) {
+          setState(() {
+            _chats = [];
+            _loadingChats = false;
+          });
+        }
+        return;
+      }
 
-                if (taken != null) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Этот @username уже занят'),
-                        backgroundColor: Colors.redAccent,
-                      ),
-                    );
-                  }
-                  return;
-                }
+      final allMembers = await supabase
+          .from('chat_members')
+          .select('chat_id, user_id')
+          .inFilter('chat_id', chatIds);
 
-                await supabase.from('profiles').upsert({
-                  'id': user.id,
-                  'email': user.email,
-                  'username': raw,
-                });
+      final peerIds = <String>{};
+      final chatToPeerId = <String, String>{};
 
-                await _loadData();
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Юзернейм @$raw сохранён!')),
-                  );
-                }
-              } catch (e) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Ошибка сохранения: $e'), backgroundColor: Colors.redAccent),
-                  );
-                }
-              }
-            },
-            child: Text(appSettings.t('Сохранить', 'Save')),
-          ),
-        ],
-      ),
-    );
-  }
+      for (final row in (allMembers as List)) {
+        final cid = row['chat_id'].toString();
+        final uid = row['user_id'].toString();
+        if (uid != _myId) {
+          peerIds.add(uid);
+          chatToPeerId[cid] = uid;
+        }
+      }
 
-  void _chooseThemeDialog() {
-    showDialog(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        backgroundColor: appSettings.surfaceBg,
-        title: Text(appSettings.t('Тема интерфейса', 'App Theme')),
-        children: [
-          SimpleDialogOption(
-            onPressed: () {
-              appSettings.setTheme('blue');
-              Navigator.pop(ctx);
-            },
-            child: const Text('🌊 Классическая синяя'),
-          ),
-          SimpleDialogOption(
-            onPressed: () {
-              appSettings.setTheme('amoled');
-              Navigator.pop(ctx);
-            },
-            child: const Text('🌑 Чёрная (AMOLED)'),
-          ),
-          SimpleDialogOption(
-            onPressed: () {
-              appSettings.setTheme('light');
-              Navigator.pop(ctx);
-            },
-            child: const Text('☀️ Светлая'),
-          ),
-          SimpleDialogOption(
-            onPressed: () {
-              appSettings.setTheme('purple');
-              Navigator.pop(ctx);
-            },
-            child: const Text('🔮 Фиолетовая'),
-          ),
-        ],
-      ),
-    );
-  }
+      Map<String, Map<String, dynamic>> profilesMap = {};
+      if (peerIds.isNotEmpty) {
+        final profiles = await supabase
+            .from('profiles')
+            .select()
+            .inFilter('id', peerIds.toList());
+        for (final p in (profiles as List)) {
+          profilesMap[p['id'].toString()] = Map<String, dynamic>.from(p);
+        }
+      }
 
-  Future<void> _pickGalleryWallpaper() async {
-    final picker = ImagePicker();
-    final XFile? image = await picker.pickImage(source: ImageSource.gallery);
-    if (image != null) {
-      appSettings.setCustomWallpaper(image.path);
+      final List<Map<String, dynamic>> loaded = [];
+      for (final cid in chatIds) {
+        final peerId = chatToPeerId[cid];
+        final peer = peerId != null ? profilesMap[peerId] : null;
+
+        final lastMsgList = await supabase
+            .from('messages')
+            .select()
+            .eq('chat_id', cid)
+            .order('created_at', ascending: false)
+            .limit(1);
+
+        final lastMsg = (lastMsgList as List).isNotEmpty
+            ? Map<String, dynamic>.from(lastMsgList.first)
+            : null;
+
+        loaded.add({
+          'chat_id': cid,
+          'peer': peer,
+          'last_message': lastMsg,
+        });
+      }
+
+      loaded.sort((a, b) {
+        final aTime = a['last_message']?['created_at']?.toString() ?? '';
+        final bTime = b['last_message']?['created_at']?.toString() ?? '';
+        return bTime.compareTo(aTime);
+      });
+
       if (mounted) {
+        setState(() {
+          _chats = loaded;
+          _loadingChats = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loadingChats = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(appSettings.t('Своё фото установлено на обои!', 'Custom photo set as wallpaper!'))),
+          SnackBar(content: Text('Ошибка загрузки чатов: $e')),
         );
       }
     }
   }
 
-  void _chooseWallpaperDialog() {
-    showDialog(
+  Future<void> _openNewChatDialog() async {
+    final s = widget.settings;
+    final queryCtrl = TextEditingController();
+    List<Map<String, dynamic>> results = [];
+    bool searching = false;
+    String? errorText;
+
+    await showDialog(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        backgroundColor: appSettings.surfaceBg,
-        title: Text(appSettings.t('Обои в чатах', 'Chat Wallpaper')),
-        children: [
-          SimpleDialogOption(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _pickGalleryWallpaper();
-            },
-            child: Text(
-              appSettings.t('🖼 Выбрать своё фото из галереи', '🖼 Pick photo from gallery'),
-              style: TextStyle(fontWeight: FontWeight.bold, color: appSettings.accentColor),
-            ),
-          ),
-          const Divider(),
-          SimpleDialogOption(
-            onPressed: () {
-              appSettings.setWallpaper('default');
-              Navigator.pop(ctx);
-            },
-            child: const Text('🎨 Стандартный фон'),
-          ),
-          SimpleDialogOption(
-            onPressed: () {
-              appSettings.setWallpaper('space');
-              Navigator.pop(ctx);
-            },
-            child: const Text('🌌 Космос (Индиго)'),
-          ),
-          SimpleDialogOption(
-            onPressed: () {
-              appSettings.setWallpaper('emerald');
-              Navigator.pop(ctx);
-            },
-            child: const Text('🌲 Изумруд (Зелёный)'),
-          ),
-          SimpleDialogOption(
-            onPressed: () {
-              appSettings.setWallpaper('sunset');
-              Navigator.pop(ctx);
-            },
-            child: const Text('🌅 Закат (Бордовый)'),
-          ),
-        ],
-      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            Future<void> searchUsers() async {
+              final raw = queryCtrl.text.trim();
+              if (raw.isEmpty) return;
+              final clean = raw.startsWith('@') ? raw.substring(1) : raw;
+
+              setDialogState(() {
+                searching = true;
+                errorText = null;
+              });
+
+              try {
+                final res = await supabase
+                    .from('profiles')
+                    .select()
+                    .neq('id', _myId)
+                    .or('username.ilike.%$clean%,email.ilike.%$clean%')
+                    .limit(15);
+
+                setDialogState(() {
+                  results = List<Map<String, dynamic>>.from(res as List);
+                  searching = false;
+                  if (results.isEmpty) {
+                    errorText = s.t(
+                      'Пользователи не найдены',
+                      'No users found',
+                    );
+                  }
+                });
+              } catch (e) {
+                setDialogState(() {
+                  searching = false;
+                  errorText = e.toString();
+                });
+              }
+            }
+
+            return AlertDialog(
+              title: Text(s.t('Новый чат', 'New Chat')),
+              content: SizedBox(
+                width: 360,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: queryCtrl,
+                      onSubmitted: (_) => searchUsers(),
+                      decoration: InputDecoration(
+                        hintText: s.t(
+                          'Введите @username или email',
+                          'Enter @username or email',
+                        ),
+                        suffixIcon: IconButton(
+                          icon: const Icon(Icons.search),
+                          onPressed: searchUsers,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    if (searching)
+                      const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: CircularProgressIndicator(),
+                      )
+                    else if (errorText != null)
+                      Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Text(
+                          errorText!,
+                          style: const TextStyle(color: Colors.redAccent),
+                        ),
+                      )
+                    else
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 260),
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: results.length,
+                          itemBuilder: (context, index) {
+                            final user = results[index];
+                            final uname =
+                                user['username']?.toString() ?? 'user';
+                            final email = user['email']?.toString() ?? '';
+                            return ListTile(
+                              leading: CircleAvatar(
+                                backgroundColor: const Color(0xFF2AABEE),
+                                child: Text(
+                                  uname.isNotEmpty
+                                      ? uname[0].toUpperCase()
+                                      : '?',
+                                  style: const TextStyle(color: Colors.white),
+                                ),
+                              ),
+                              title: Text('@$uname'),
+                              subtitle: Text(email),
+                              onTap: () async {
+                                Navigator.pop(ctx);
+                                await _startOrOpenDirectChat(user);
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(s.t('Закрыть', 'Close')),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 
-  void _setPinDialog() {
-    final ctrl = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: appSettings.surfaceBg,
-        title: Text(appSettings.t('Код-пароль (4 цифры)', 'Passcode (4 digits)')),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.number,
-          maxLength: 4,
-          decoration: InputDecoration(hintText: appSettings.t('Пусто = отключить', 'Empty = disable')),
+  Future<void> _startOrOpenDirectChat(Map<String, dynamic> peer) async {
+    final peerId = peer['id'].toString();
+    try {
+      final myChats = await supabase
+          .from('chat_members')
+          .select('chat_id')
+          .eq('user_id', _myId);
+
+      final myChatIds =
+          (myChats as List).map((e) => e['chat_id'].toString()).toSet();
+
+      String? existingChatId;
+      if (myChatIds.isNotEmpty) {
+        final peerChats = await supabase
+            .from('chat_members')
+            .select('chat_id')
+            .eq('user_id', peerId)
+            .inFilter('chat_id', myChatIds.toList());
+
+        if ((peerChats as List).isNotEmpty) {
+          existingChatId = peerChats.first['chat_id'].toString();
+        }
+      }
+
+      String chatId;
+      if (existingChatId != null) {
+        chatId = existingChatId;
+      } else {
+        final newChat = await supabase
+            .from('chats')
+            .insert({'is_group': false})
+            .select()
+            .single();
+        chatId = newChat['id'].toString();
+
+        await supabase.from('chat_members').insert([
+          {'chat_id': chatId, 'user_id': _myId},
+          {'chat_id': chatId, 'user_id': peerId},
+        ]);
+      }
+
+      await _loadChats();
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ChatRoomScreen(
+            chatId: chatId,
+            peer: peer,
+            settings: widget.settings,
+            onProfileUpdated: _ensureMyProfile,
+          ),
+        ),
+      );
+      await _loadChats();
+      await _ensureMyProfile();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Ошибка создания чата: $e')),
+      );
+    }
+  }
+
+  String _formatLastMessagePreview(Map<String, dynamic>? msg) {
+    final s = widget.settings;
+    if (msg == null) return s.t('Нет сообщений', 'No messages yet');
+    final mediaType = msg['media_type']?.toString();
+    if (mediaType == 'gift') {
+      final raw = msg['media_url']?.toString() ?? '';
+      final parts = raw.split('|');
+      final emoji = parts.isNotEmpty ? parts[0] : '🎁';
+      final title = parts.length > 1 ? parts[1] : s.t('Подарок', 'Gift');
+      return '$emoji $title';
+    }
+    if (mediaType == 'image') {
+      return s.t('📷 Фотография', '📷 Photo');
+    }
+    final content = msg['content']?.toString() ?? '';
+    return content.isEmpty ? s.t('Сообщение', 'Message') : content;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.settings;
+    final myUsername = _myProfile?['username']?.toString() ?? 'user';
+    final myCoins = _myProfile?['coins'] ?? 0;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Flashgram',
+          style: TextStyle(fontWeight: FontWeight.bold),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(appSettings.t('Отмена', 'Cancel'))),
-          ElevatedButton(
-            onPressed: () {
-              final pin = ctrl.text.trim();
-              appSettings.setPin(pin.length == 4 ? pin : null);
-              Navigator.pop(ctx);
-              setState(() {});
-            },
-            child: const Text('ОК'),
+          Container(
+            margin: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.amber.withOpacity(0.18),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: Colors.amber.withOpacity(0.5)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.monetization_on, color: Colors.amber, size: 18),
+                const SizedBox(width: 4),
+                Text(
+                  '$myCoins',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: Colors.amber,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: s.t('Обновить', 'Refresh'),
+            icon: const Icon(Icons.refresh),
+            onPressed: _initData,
           ),
         ],
       ),
+      drawer: Drawer(
+        child: ListView(
+          padding: EdgeInsets.zero,
+          children: [
+            UserAccountsDrawerHeader(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [Color(0xFF2AABEE), Color(0xFF1E88E5)],
+                ),
+              ),
+              currentAccountPicture: CircleAvatar(
+                backgroundColor: Colors.white,
+                child: Text(
+                  myUsername.isNotEmpty ? myUsername[0].toUpperCase() : 'F',
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF2AABEE),
+                  ),
+                ),
+              ),
+              accountName: Text(
+                '@$myUsername',
+                style:
+                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              ),
+              accountEmail: Text(
+                '${supabase.auth.currentUser?.email ?? ''} • $myCoins 🪙',
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.person_outline),
+              title: Text(s.t('Настройки профиля', 'Profile Settings')),
+              onTap: () async {
+                Navigator.pop(context);
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ProfileSettingsScreen(
+                      settings: s,
+                      profile: _myProfile,
+                      onUpdated: _ensureMyProfile,
+                    ),
+                  ),
+                );
+                await _ensureMyProfile();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.card_giftcard, color: Colors.amber),
+              title: Text(s.t('Мои подарки', 'My Gifts')),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => MyGiftsScreen(settings: s),
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.block, color: Colors.redAccent),
+              title: Text(s.t('Чёрный список', 'Blocked Users')),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => BlockedUsersScreen(settings: s),
+                  ),
+                );
+              },
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.logout, color: Colors.redAccent),
+              title: Text(s.t('Выйти из аккаунта', 'Sign Out')),
+              onTap: () async {
+                Navigator.pop(context);
+                await supabase.auth.signOut();
+              },
+            ),
+          ],
+        ),
+      ),
+      body: _loadingChats
+          ? const Center(child: CircularProgressIndicator())
+          : _chats.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.chat_bubble_outline,
+                        size: 64,
+                        color: Colors.grey.shade600,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        s.t('У вас пока нет чатов', 'No chats yet'),
+                        style: const TextStyle(fontSize: 17),
+                      ),
+                      const SizedBox(height: 8),
+                      ElevatedButton.icon(
+                        onPressed: _openNewChatDialog,
+                        icon: const Icon(Icons.search),
+                        label: Text(
+                          s.t(
+                            'Найти друга по @username',
+                            'Find friend by @username',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : RefreshIndicator(
+                  onRefresh: _loadChats,
+                  child: ListView.separated(
+                    itemCount: _chats.length,
+                    separatorBuilder: (_, __) => Divider(
+                      height: 1,
+                      indent: 76,
+                      color: Colors.grey.withOpacity(0.15),
+                    ),
+                    itemBuilder: (context, index) {
+                      final item = _chats[index];
+                      final peer = item['peer'] as Map<String, dynamic>?;
+                      final lastMsg =
+                          item['last_message'] as Map<String, dynamic>?;
+                      final uname =
+                          peer?['username']?.toString() ?? 'Unknown';
+                      final avatarUrl = peer?['avatar_url']?.toString();
+
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 6,
+                        ),
+                        leading: CircleAvatar(
+                          radius: 26,
+                          backgroundColor: const Color(0xFF2AABEE),
+                          backgroundImage:
+                              (avatarUrl != null && avatarUrl.isNotEmpty)
+                                  ? NetworkImage(avatarUrl)
+                                  : null,
+                          child: (avatarUrl == null || avatarUrl.isEmpty)
+                              ? Text(
+                                  uname.isNotEmpty
+                                      ? uname[0].toUpperCase()
+                                      : '?',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                )
+                              : null,
+                        ),
+                        title: Text(
+                          '@$uname',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
+                        ),
+                        subtitle: Text(
+                          _formatLastMessagePreview(lastMsg),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ChatRoomScreen(
+                                chatId: item['chat_id'].toString(),
+                                peer: peer ?? {'id': '', 'username': uname},
+                                settings: s,
+                                onProfileUpdated: _ensureMyProfile,
+                              ),
+                            ),
+                          );
+                          await _loadChats();
+                          await _ensureMyProfile();
+                        },
+                      );
+                    },
+                  ),
+                ),
+      floatingActionButton: FloatingActionButton(
+        backgroundColor: const Color(0xFF2AABEE),
+        foregroundColor: Colors.white,
+        onPressed: _openNewChatDialog,
+        child: const Icon(Icons.edit),
+      ),
+    );
+  }
+}
+class ChatRoomScreen extends StatefulWidget {
+  final String chatId;
+  final Map<String, dynamic> peer;
+  final AppSettings settings;
+  final Future<void> Function()? onProfileUpdated;
+
+  const ChatRoomScreen({
+    super.key,
+    required this.chatId,
+    required this.peer,
+    required this.settings,
+    this.onProfileUpdated,
+  });
+
+  @override
+  State<ChatRoomScreen> createState() => _ChatRoomScreenState();
+}
+
+class _ChatRoomScreenState extends State<ChatRoomScreen>
+    with SingleTickerProviderStateMixin {
+  final _msgCtrl = TextEditingController();
+  final _scrollCtrl = ScrollController();
+
+  List<Map<String, dynamic>> _messages = [];
+  RealtimeChannel? _channel;
+  bool _isBlockedByMe = false;
+  bool _amIBlocked = false;
+  bool _sending = false;
+
+  late AnimationController _giftAnimCtrl;
+  late Animation<double> _giftScaleAnim;
+  late Animation<double> _giftFadeAnim;
+  String? _animGiftEmoji;
+  String? _animGiftTitle;
+
+  String get _myId => supabase.auth.currentUser!.id;
+  String get _peerId => widget.peer['id']?.toString() ?? '';
+
+  @override
+  void initState() {
+    super.initState();
+    _giftAnimCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
+    );
+    _giftScaleAnim = TweenSequence<double>([
+      TweenSequenceItem(
+        tween: Tween(begin: 0.2, end: 1.25)
+            .chain(CurveTween(curve: Curves.easeOutBack)),
+        weight: 30,
+      ),
+      TweenSequenceItem(
+        tween: Tween(begin: 1.25, end: 1.0),
+        weight: 20,
+      ),
+      TweenSequenceItem(
+        tween: ConstantTween(1.0),
+        weight: 30,
+      ),
+      TweenSequenceItem(
+        tween: Tween(begin: 1.0, end: 0.7),
+        weight: 20,
+      ),
+    ]).animate(_giftAnimCtrl);
+
+    _giftFadeAnim = TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 0.0, end: 1.0), weight: 15),
+      TweenSequenceItem(tween: ConstantTween(1.0), weight: 65),
+      TweenSequenceItem(tween: Tween(begin: 1.0, end: 0.0), weight: 20),
+    ]).animate(_giftAnimCtrl);
+
+    _loadBlockStatus();
+    _loadMessages();
+    _subscribeRealtime();
+  }
+
+  void _triggerGiftAnimation(String emoji, String title) {
+    setState(() {
+      _animGiftEmoji = emoji;
+      _animGiftTitle = title;
+    });
+    _giftAnimCtrl.forward(from: 0.0).whenComplete(() {
+      if (mounted) {
+        setState(() {
+          _animGiftEmoji = null;
+          _animGiftTitle = null;
+        });
+      }
+    });
+  }
+
+  Future<void> _loadBlockStatus() async {
+    if (_peerId.isEmpty) return;
+    try {
+      final rows = await supabase
+          .from('blocked_users')
+          .select()
+          .or(
+            'and(blocker_id.eq.$_myId,blocked_id.eq.$_peerId),and(blocker_id.eq.$_peerId,blocked_id.eq.$_myId)',
+          );
+
+      bool byMe = false;
+      bool byPeer = false;
+      for (final r in (rows as List)) {
+        if (r['blocker_id'].toString() == _myId &&
+            r['blocked_id'].toString() == _peerId) {
+          byMe = true;
+        }
+        if (r['blocker_id'].toString() == _peerId &&
+            r['blocked_id'].toString() == _myId) {
+          byPeer = true;
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _isBlockedByMe = byMe;
+          _amIBlocked = byPeer;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleBlock() async {
+    if (_peerId.isEmpty) return;
+    try {
+      if (_isBlockedByMe) {
+        await supabase
+            .from('blocked_users')
+            .delete()
+            .eq('blocker_id', _myId)
+            .eq('blocked_id', _peerId);
+      } else {
+        await supabase.from('blocked_users').insert({
+          'blocker_id': _myId,
+          'blocked_id': _peerId,
+        });
+      }
+      await _loadBlockStatus();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Ошибка: $e')),
+      );
+    }
+  }
+
+  Future<void> _loadMessages() async {
+    try {
+      final res = await supabase
+          .from('messages')
+          .select()
+          .eq('chat_id', widget.chatId)
+          .order('created_at', ascending: true);
+
+      if (mounted) {
+        setState(() {
+          _messages = List<Map<String, dynamic>>.from(res as List);
+        });
+        _scrollToBottom();
+      }
+    } catch (_) {}
+  }
+
+  void _subscribeRealtime() {
+    _channel = supabase
+        .channel('chat_${widget.chatId}')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.insert,
+          schema: 'public',
+          table: 'messages',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'chat_id',
+            value: widget.chatId,
+          ),
+          callback: (payload) {
+            final newRow = Map<String, dynamic>.from(payload.newRecord);
+            if (!mounted) return;
+            final exists = _messages.any(
+              (m) => m['id'].toString() == newRow['id'].toString(),
+            );
+            if (!exists) {
+              setState(() {
+                _messages.add(newRow);
+              });
+              _scrollToBottom();
+              if (newRow['media_type']?.toString() == 'gift' &&
+                  newRow['sender_id']?.toString() != _myId) {
+                final parts =
+                    (newRow['media_url']?.toString() ?? '').split('|');
+                final emoji = parts.isNotEmpty ? parts[0] : '🎁';
+                final title = parts.length > 1 ? parts[1] : 'Gift';
+                _triggerGiftAnimation(emoji, title);
+              }
+            }
+          },
+        )
+        .subscribe();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollCtrl.hasClients) {
+        _scrollCtrl.animateTo(
+          _scrollCtrl.position.maxScrollExtent + 120,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  Future<void> _sendTextMessage() async {
+    final text = _msgCtrl.text.trim();
+    if (text.isEmpty || _sending) return;
+    if (_isBlockedByMe || _amIBlocked) return;
+
+    _msgCtrl.clear();
+    setState(() => _sending = true);
+    try {
+      await supabase.from('messages').insert({
+        'chat_id': widget.chatId,
+        'sender_id': _myId,
+        'content': text,
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка отправки: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _sendImage() async {
+    if (_isBlockedByMe || _amIBlocked) return;
+    final picker = ImagePicker();
+    final file = await picker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 80,
+    );
+    if (file == null) return;
+
+    setState(() => _sending = true);
+    try {
+      final bytes = await file.readAsBytes();
+      final ext = file.name.split('.').last;
+      final path =
+          '${widget.chatId}/${DateTime.now().millisecondsSinceEpoch}.$ext';
+
+      await supabase.storage.from('chat_media').uploadBinary(
+            path,
+            bytes,
+            fileOptions: FileOptions(contentType: 'image/$ext'),
+          );
+
+      final publicUrl =
+          supabase.storage.from('chat_media').getPublicUrl(path);
+
+      await supabase.from('messages').insert({
+        'chat_id': widget.chatId,
+        'sender_id': _myId,
+        'content': '',
+        'media_url': publicUrl,
+        'media_type': 'image',
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка загрузки фото: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _openGiftShopSheet() async {
+    if (_peerId.isEmpty) return;
+    final s = widget.settings;
+
+    List<Map<String, dynamic>> catalog = [];
+    int myCoins = 0;
+
+    try {
+      final giftsRes = await supabase
+          .from('gifts_catalog')
+          .select()
+          .order('price', ascending: true);
+      catalog = List<Map<String, dynamic>>.from(giftsRes as List);
+
+      final profileRes = await supabase
+          .from('profiles')
+          .select('coins')
+          .eq('id', _myId)
+          .single();
+      myCoins = (profileRes['coins'] as num?)?.toInt() ?? 0;
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Ошибка каталога: $e')),
+      );
+      return;
+    }
+
+    if (!mounted) return;
+    Map<String, dynamic>? selectedGift =
+        catalog.isNotEmpty ? catalog.first : null;
+    final noteCtrl = TextEditingController();
+    bool buying = false;
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 16,
+                right: 16,
+                top: 16,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        s.t('Отправить подарок', 'Send a Gift'),
+                        style: const TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Chip(
+                        avatar: const Icon(
+                          Icons.monetization_on,
+                          color: Colors.amber,
+                          size: 18,
+                        ),
+                        label: Text(
+                          '$myCoins',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: catalog.length,
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 3,
+                      mainAxisSpacing: 10,
+                      crossAxisSpacing: 10,
+                      childAspectRatio: 0.92,
+                    ),
+                    itemBuilder: (_, index) {
+                      final gift = catalog[index];
+                      final isSelected = selectedGift?['id'] == gift['id'];
+                      final emoji = gift['emoji']?.toString() ?? '🎁';
+                      final title = gift['title']?.toString() ?? 'Gift';
+                      final price = gift['price'] ?? 0;
+
+                      return GestureDetector(
+                        onTap: () => setSheetState(() => selectedGift = gift),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? const Color(0xFF2AABEE).withOpacity(0.22)
+                                : Theme.of(context).cardColor,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isSelected
+                                  ? const Color(0xFF2AABEE)
+                                  : Colors.grey.withOpacity(0.25),
+                              width: isSelected ? 2 : 1,
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                emoji,
+                                style: const TextStyle(fontSize: 32),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '$price 🪙',
+                                style: const TextStyle(
+                                  color: Colors.amber,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: noteCtrl,
+                    decoration: InputDecoration(
+                      hintText: s.t(
+                        'Подпись к подарку (необязательно)',
+                        'Gift message (optional)',
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF2AABEE),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: (selectedGift == null || buying)
+                          ? null
+                          : () async {
+                              final price =
+                                  (selectedGift!['price'] as num?)?.toInt() ??
+                                      0;
+                              if (myCoins < price) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      s.t(
+                                        'Недостаточно монет!',
+                                        'Not enough coins!',
+                                      ),
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+
+                              setSheetState(() => buying = true);
+                              try {
+                                final newBalance = myCoins - price;
+                                await supabase
+                                    .from('profiles')
+                                    .update({'coins': newBalance})
+                                    .eq('id', _myId);
+
+                                final giftEmoji =
+                                    selectedGift!['emoji']?.toString() ?? '🎁';
+                                final giftTitle =
+                                    selectedGift!['title']?.toString() ??
+                                        'Gift';
+                                final note = noteCtrl.text.trim();
+
+                                await supabase.from('user_gifts').insert({
+                                  'user_id': _peerId,
+                                  'sender_id': _myId,
+                                  'gift_id': selectedGift!['id'],
+                                  'message_text': note,
+                                });
+
+                                await supabase.from('messages').insert({
+                                  'chat_id': widget.chatId,
+                                  'sender_id': _myId,
+                                  'content': note,
+                                  'media_type': 'gift',
+                                  'media_url': '$giftEmoji|$giftTitle|$price',
+                                });
+
+                                if (widget.onProfileUpdated != null) {
+                                  await widget.onProfileUpdated!();
+                                }
+
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                _triggerGiftAnimation(giftEmoji, giftTitle);
+                              } catch (e) {
+                                setSheetState(() => buying = false);
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Ошибка отправки: $e'),
+                                    ),
+                                  );
+                                }
+                              }
+                            },
+                      child: buying
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Text(
+                              selectedGift == null
+                                  ? s.t('Выберите подарок', 'Select a gift')
+                                  : '${s.t('Отправить за', 'Send for')} ${selectedGift!['price']} 🪙',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
     );
   }
 
-  Future<void> _openBlockedList() async {
-    final myId = supabase.auth.currentUser!.id;
-    final list = await supabase
-        .from('blocked_users')
-        .select('blocked_id, profiles!blocked_users_blocked_id_fkey(email, username)')
-        .eq('blocker_id', myId);
-    if (!mounted) return;
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: appSettings.surfaceBg,
-        title: Text(appSettings.t('Чёрный список', 'Blocked Users')),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: list.isEmpty
-              ? Text(appSettings.t('Список пуст', 'List is empty'))
-              : ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: list.length,
-                  itemBuilder: (_, i) {
-                    final p = list[i]['profiles'];
-                    return ListTile(
-                      title: Text(p?['username'] ?? p?['email'] ?? 'User'),
-                      trailing: TextButton(
-                        onPressed: () async {
-                          await supabase
-                              .from('blocked_users')
-                              .delete()
-                              .eq('blocker_id', myId)
-                              .eq('blocked_id', list[i]['blocked_id']);
-                          if (ctx.mounted) Navigator.pop(ctx);
-                        },
-                        child: Text(appSettings.t('Разблокировать', 'Unblock')),
-                      ),
-                    );
-                  },
+  void _openPeerProfile() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PeerProfileScreen(
+          peer: widget.peer,
+          settings: widget.settings,
+          isBlockedByMe: _isBlockedByMe,
+          onToggleBlock: () async {
+            await _toggleBlock();
+          },
+          onSendGift: () async {
+            Navigator.pop(context);
+            await _openGiftShopSheet();
+          },
+        ),
+      ),
+    ).then((_) => _loadBlockStatus());
+  }
+
+  @override
+  void dispose() {
+    if (_channel != null) {
+      supabase.removeChannel(_channel!);
+    }
+    _giftAnimCtrl.dispose();
+    _msgCtrl.dispose();
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  Widget _buildGiftCardMessage(Map<String, dynamic> msg, bool isMe) {
+    final s = widget.settings;
+    final raw = msg['media_url']?.toString() ?? '';
+    final parts = raw.split('|');
+    final emoji = parts.isNotEmpty && parts[0].isNotEmpty ? parts[0] : '🎁';
+    final title = parts.length > 1 && parts[1].isNotEmpty
+        ? parts[1]
+        : s.t('Подарок', 'Gift');
+    final price = parts.length > 2 ? parts[2] : '';
+    final note = msg['content']?.toString() ?? '';
+    final peerName = widget.peer['username']?.toString() ?? 'user';
+
+    return Align(
+      alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        width: 235,
+        margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: isMe
+                ? [const Color(0xFF2AABEE), const Color(0xFF1D6FA5)]
+                : [const Color(0xFF253241), const Color(0xFF1B2430)],
+          ),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: Colors.amber.withOpacity(0.55),
+            width: 1.3,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.22),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.22),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                isMe
+                    ? s.t('Вы отправили подарок', 'You sent a gift')
+                    : s.t('Подарок от @$peerName', 'Gift from @$peerName'),
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
                 ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              emoji,
+              style: const TextStyle(fontSize: 56),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            if (price.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                '$price 🪙',
+                style: const TextStyle(
+                  color: Colors.amber,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                ),
+              ),
+            ],
+            if (note.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.18),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  note,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );
@@ -1298,149 +1863,1129 @@ class _SettingsAndProfileTabState extends State<SettingsAndProfileTab> {
 
   @override
   Widget build(BuildContext context) {
-    final coins = _profile?['coins_balance'] ?? 100;
-    final username = _profile?['username'];
-    final email = supabase.auth.currentUser?.email ?? '';
+    final s = widget.settings;
+    final uname = widget.peer['username']?.toString() ?? 'user';
+    final avatarUrl = widget.peer['avatar_url']?.toString();
+    final wallpaper = s.wallpaperPath;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(appSettings.t('Профиль и настройки', 'Profile & Settings')),
+        titleSpacing: 0,
+        title: InkWell(
+          onTap: _openPeerProfile,
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 19,
+                  backgroundColor: const Color(0xFF2AABEE),
+                  backgroundImage:
+                      (avatarUrl != null && avatarUrl.isNotEmpty)
+                          ? NetworkImage(avatarUrl)
+                          : null,
+                  child: (avatarUrl == null || avatarUrl.isEmpty)
+                      ? Text(
+                          uname.isNotEmpty ? uname[0].toUpperCase() : '?',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        )
+                      : null,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '@$uname',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        s.t(
+                          'нажмите, чтобы открыть профиль',
+                          'tap to view profile',
+                        ),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Colors.white.withOpacity(0.75),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
         actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _loadData),
           IconButton(
-            icon: const Icon(Icons.logout),
-            onPressed: () async {
-              await supabase.auth.signOut();
-              if (mounted) {
-                Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const AuthScreen()));
-              }
+            tooltip: s.t('Подарить подарок', 'Send Gift'),
+            icon: const Icon(Icons.card_giftcard, color: Colors.amber),
+            onPressed: _openGiftShopSheet,
+          ),
+          PopupMenuButton<String>(
+            onSelected: (val) {
+              if (val == 'profile') _openPeerProfile();
+              if (val == 'block') _toggleBlock();
             },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'profile',
+                child: Text(s.t('Профиль собеседника', 'View Profile')),
+              ),
+              PopupMenuItem(
+                value: 'block',
+                child: Text(
+                  _isBlockedByMe
+                      ? s.t('Разблокировать', 'Unblock')
+                      : s.t('Заблокировать', 'Block'),
+                  style: const TextStyle(color: Colors.redAccent),
+                ),
+              ),
+            ],
           ),
         ],
+      ),
+      body: Stack(
+        children: [
+          if (wallpaper != null && File(wallpaper).existsSync())
+            Positioned.fill(
+              child: Image.file(
+                File(wallpaper),
+                fit: BoxFit.cover,
+              ),
+            ),
+          Column(
+            children: [
+              Expanded(
+                child: ListView.builder(
+                  controller: _scrollCtrl,
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  itemCount: _messages.length,
+                  itemBuilder: (context, index) {
+                    final msg = _messages[index];
+                    final isMe = msg['sender_id']?.toString() == _myId;
+                    final mediaType = msg['media_type']?.toString();
+                    final mediaUrl = msg['media_url']?.toString();
+                    final content = msg['content']?.toString() ?? '';
+
+                    if (mediaType == 'gift') {
+                      return _buildGiftCardMessage(msg, isMe);
+                    }
+
+                    return Align(
+                      alignment:
+                          isMe ? Alignment.centerRight : Alignment.centerLeft,
+                      child: Container(
+                        constraints: BoxConstraints(
+                          maxWidth: MediaQuery.of(context).size.width * 0.76,
+                        ),
+                        margin: const EdgeInsets.symmetric(
+                          vertical: 4,
+                          horizontal: 10,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isMe
+                              ? const Color(0xFF2B5278)
+                              : Theme.of(context).cardColor,
+                          borderRadius: BorderRadius.only(
+                            topLeft: const Radius.circular(16),
+                            topRight: const Radius.circular(16),
+                            bottomLeft: Radius.circular(isMe ? 16 : 4),
+                            bottomRight: Radius.circular(isMe ? 4 : 16),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (mediaType == 'image' &&
+                                mediaUrl != null &&
+                                mediaUrl.isNotEmpty)
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: Image.network(
+                                  mediaUrl,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                            if (content.isNotEmpty)
+                              Text(
+                                content,
+                                style: const TextStyle(fontSize: 15),
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              if (_isBlockedByMe || _amIBlocked)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  color: Colors.redAccent.withOpacity(0.18),
+                  child: Text(
+                    _isBlockedByMe
+                        ? s.t(
+                            'Вы заблокировали этого пользователя',
+                            'You blocked this user',
+                          )
+                        : s.t(
+                            'Пользователь ограничил отправку сообщений',
+                            'This user restricted messages',
+                          ),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.redAccent,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                )
+              else
+                SafeArea(
+                  top: false,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    color: Theme.of(context).cardColor,
+                    child: Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.photo_outlined),
+                          onPressed: _sending ? null : _sendImage,
+                        ),
+                        IconButton(
+                          icon: const Icon(
+                            Icons.card_giftcard,
+                            color: Colors.amber,
+                          ),
+                          onPressed: _sending ? null : _openGiftShopSheet,
+                        ),
+                        Expanded(
+                          child: TextField(
+                            controller: _msgCtrl,
+                            textInputAction: TextInputAction.send,
+                            onSubmitted: (_) => _sendTextMessage(),
+                            decoration: InputDecoration(
+                              hintText: s.t('Сообщение...', 'Message...'),
+                              border: InputBorder.none,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(
+                            Icons.send_rounded,
+                            color: Color(0xFF2AABEE),
+                          ),
+                          onPressed: _sending ? null : _sendTextMessage,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (_animGiftEmoji != null)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: _giftAnimCtrl,
+                  builder: (context, _) {
+                    return Opacity(
+                      opacity: _giftFadeAnim.value,
+                      child: Center(
+                        child: Transform.scale(
+                          scale: _giftScaleAnim.value,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 28,
+                              vertical: 22,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withOpacity(0.75),
+                              borderRadius: BorderRadius.circular(28),
+                              border: Border.all(
+                                color: Colors.amber,
+                                width: 2,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.amber.withOpacity(0.45),
+                                  blurRadius: 28,
+                                  spreadRadius: 4,
+                                ),
+                              ],
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _animGiftEmoji!,
+                                  style: const TextStyle(fontSize: 84),
+                                ),
+                                if (_animGiftTitle != null) ...[
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    _animGiftTitle!,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class PeerProfileScreen extends StatefulWidget {
+  final Map<String, dynamic> peer;
+  final AppSettings settings;
+  final bool isBlockedByMe;
+  final Future<void> Function() onToggleBlock;
+  final Future<void> Function() onSendGift;
+
+  const PeerProfileScreen({
+    super.key,
+    required this.peer,
+    required this.settings,
+    required this.isBlockedByMe,
+    required this.onToggleBlock,
+    required this.onSendGift,
+  });
+
+  @override
+  State<PeerProfileScreen> createState() => _PeerProfileScreenState();
+}
+
+class _PeerProfileScreenState extends State<PeerProfileScreen> {
+  late bool _blocked;
+  bool _loadingGifts = true;
+  List<Map<String, dynamic>> _receivedGifts = [];
+
+  String get _peerId => widget.peer['id']?.toString() ?? '';
+
+  @override
+  void initState() {
+    super.initState();
+    _blocked = widget.isBlockedByMe;
+    _loadPeerGifts();
+  }
+
+  Future<void> _loadPeerGifts() async {
+    if (_peerId.isEmpty) {
+      setState(() => _loadingGifts = false);
+      return;
+    }
+    try {
+      final userGiftsRes = await supabase
+          .from('user_gifts')
+          .select()
+          .eq('user_id', _peerId)
+          .order('created_at', ascending: false);
+
+      final userGifts = List<Map<String, dynamic>>.from(userGiftsRes as List);
+      if (userGifts.isEmpty) {
+        if (mounted) {
+          setState(() {
+            _receivedGifts = [];
+            _loadingGifts = false;
+          });
+        }
+        return;
+      }
+
+      final giftIds = userGifts
+          .map((e) => e['gift_id'])
+          .where((id) => id != null)
+          .toSet()
+          .toList();
+
+      final senderIds = userGifts
+          .map((e) => e['sender_id']?.toString())
+          .where((id) => id != null && id.isNotEmpty)
+          .cast<String>()
+          .toSet()
+          .toList();
+
+      final catalogRes = await supabase
+          .from('gifts_catalog')
+          .select()
+          .inFilter('id', giftIds);
+
+      final catalogMap = <String, Map<String, dynamic>>{};
+      for (final g in (catalogRes as List)) {
+        catalogMap[g['id'].toString()] = Map<String, dynamic>.from(g);
+      }
+
+      final sendersMap = <String, String>{};
+      if (senderIds.isNotEmpty) {
+        final sendersRes = await supabase
+            .from('profiles')
+            .select('id, username')
+            .inFilter('id', senderIds);
+        for (final p in (sendersRes as List)) {
+          sendersMap[p['id'].toString()] =
+              p['username']?.toString() ?? 'user';
+        }
+      }
+
+      final merged = userGifts.map((ug) {
+        final gid = ug['gift_id']?.toString() ?? '';
+        final sid = ug['sender_id']?.toString() ?? '';
+        final cat = catalogMap[gid];
+        return {
+          'emoji': cat?['emoji']?.toString() ?? '🎁',
+          'title': cat?['title']?.toString() ?? 'Gift',
+          'price': cat?['price'] ?? 0,
+          'message_text': ug['message_text']?.toString() ?? '',
+          'sender_username': sendersMap[sid] ?? 'user',
+        };
+      }).toList();
+
+      if (mounted) {
+        setState(() {
+          _receivedGifts = merged;
+          _loadingGifts = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingGifts = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.settings;
+    final uname = widget.peer['username']?.toString() ?? 'user';
+    final email = widget.peer['email']?.toString() ?? '';
+    final avatarUrl = widget.peer['avatar_url']?.toString();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(s.t('Профиль', 'Profile')),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: appSettings.surfaceBg, borderRadius: BorderRadius.circular(16)),
+          Center(
             child: Column(
               children: [
-                CircleAvatar(radius: 36, backgroundColor: appSettings.accentColor, child: const Icon(Icons.person, size: 36, color: Colors.white)),
-                const SizedBox(height: 10),
-                Text(username != null ? '@$username' : appSettings.t('Ник не задан', 'No username'),
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                Text(email, style: const TextStyle(color: Color(0xFF6C7883))),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(Icons.monetization_on, color: Colors.amber),
-                    const SizedBox(width: 6),
-                    Text('$coins ${appSettings.t('монет', 'coins')}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                  ],
+                CircleAvatar(
+                  radius: 48,
+                  backgroundColor: const Color(0xFF2AABEE),
+                  backgroundImage:
+                      (avatarUrl != null && avatarUrl.isNotEmpty)
+                          ? NetworkImage(avatarUrl)
+                          : null,
+                  child: (avatarUrl == null || avatarUrl.isEmpty)
+                      ? Text(
+                          uname.isNotEmpty ? uname[0].toUpperCase() : '?',
+                          style: const TextStyle(
+                            fontSize: 36,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        )
+                      : null,
                 ),
                 const SizedBox(height: 12),
-                ElevatedButton.icon(
-                  icon: const Icon(Icons.card_giftcard),
-                  label: Text(appSettings.t('Подарить / Купить подарок', 'Send / Buy Gift')),
-                  onPressed: () {
-                    showModalBottomSheet(
-                      context: context,
-                      backgroundColor: appSettings.surfaceBg,
-                      builder: (_) => GiftStoreSheet(onGiftSent: _loadData),
+                GestureDetector(
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: '@$uname'));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          s.t('@$uname скопирован', '@$uname copied'),
+                        ),
+                      ),
                     );
                   },
+                  child: Text(
+                    '@$uname',
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ),
-                if (_myGifts.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  Text(appSettings.t('Подарки в профиле:', 'Profile gifts:'), style: const TextStyle(color: Color(0xFF6C7883), fontSize: 13)),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: _myGifts.map((ug) {
-                      final icon = ug['gifts_catalog']?['image_url'] ?? '🎁';
-                      final note = ug['message_text'];
-                      return GestureDetector(
-                        onTap: () {
-                          if (note != null) {
-                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Подпись: $note')));
-                          }
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: appSettings.scaffoldBg,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(icon, style: const TextStyle(fontSize: 26)),
-                        ),
-                      );
-                    }).toList(),
+                if (email.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    email,
+                    style: TextStyle(color: Colors.grey.shade400),
                   ),
                 ],
               ],
             ),
           ),
-          const SizedBox(height: 16),
-          Container(
-            decoration: BoxDecoration(color: appSettings.surfaceBg, borderRadius: BorderRadius.circular(16)),
-            child: Column(
-              children: [
-                ListTile(
-                  leading: Icon(Icons.alternate_email, color: appSettings.accentColor),
-                  title: Text(appSettings.t('Изменить @username', 'Change @username')),
-                  subtitle: Text(username != null ? '@$username' : appSettings.t('Нажмите, чтобы выбрать', 'Tap to choose')),
-                  onTap: _editUsername,
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2AABEE),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: () => widget.onSendGift(),
+                  icon: const Icon(Icons.card_giftcard),
+                  label: Text(
+                    s.t('Подарить', 'Send Gift'),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.palette, color: Colors.orangeAccent),
-                  title: Text(appSettings.t('Тема интерфейса', 'App Theme')),
-                  subtitle: Text(appSettings.themeMode.toUpperCase()),
-                  onTap: _chooseThemeDialog,
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.wallpaper, color: Colors.cyanAccent),
-                  title: Text(appSettings.t('Обои в чатах', 'Chat Wallpaper')),
-                  subtitle: Text(appSettings.chatWallpaper == 'custom'
-                      ? appSettings.t('Своё фото из галереи', 'Custom photo')
-                      : appSettings.chatWallpaper),
-                  onTap: _chooseWallpaperDialog,
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.lock, color: Colors.greenAccent),
-                  title: Text(appSettings.t('Конфиденциальность и код-пароль', 'Privacy & Passcode')),
-                  subtitle: Text(appSettings.pinCode != null
-                      ? appSettings.t('Код-пароль включён', 'Passcode enabled')
-                      : appSettings.t('Установить PIN-код на вход', 'Set PIN passcode')),
-                  onTap: _setPinDialog,
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.block, color: Colors.redAccent),
-                  title: Text(appSettings.t('Заблокированные контакты', 'Blocked Contacts')),
-                  subtitle: Text(appSettings.t('Управление чёрным списком', 'Manage blacklist')),
-                  onTap: _openBlockedList,
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.language, color: Colors.purpleAccent),
-                  title: Text(appSettings.t('Язык / Language', 'Language / Язык')),
-                  subtitle: Text(appSettings.lang == 'ru' ? 'Русский' : 'English'),
-                  onTap: () {
-                    appSettings.setLang(appSettings.lang == 'ru' ? 'en' : 'ru');
-                    setState(() {});
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor:
+                        _blocked ? Colors.greenAccent : Colors.redAccent,
+                    side: BorderSide(
+                      color: _blocked ? Colors.greenAccent : Colors.redAccent,
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: () async {
+                    await widget.onToggleBlock();
+                    setState(() => _blocked = !_blocked);
                   },
+                  icon: Icon(_blocked ? Icons.lock_open : Icons.block),
+                  label: Text(
+                    _blocked
+                        ? s.t('Разблокировать', 'Unblock')
+                        : s.t('Заблокировать', 'Block'),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
                 ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          Row(
+            children: [
+              const Icon(Icons.card_giftcard, color: Colors.amber, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                '${s.t('Подарки пользователя', 'User Gifts')} (${_receivedGifts.length})',
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_loadingGifts)
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: CircularProgressIndicator(),
+              ),
+            )
+          else if (_receivedGifts.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: Theme.of(context).cardColor,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Center(
+                child: Text(
+                  s.t(
+                    'У пользователя пока нет подарков',
+                    'No gifts received yet',
+                  ),
+                  style: TextStyle(color: Colors.grey.shade400),
+                ),
+              ),
+            )
+          else
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: _receivedGifts.length,
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 3,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 0.85,
+              ),
+              itemBuilder: (context, index) {
+                final g = _receivedGifts[index];
+                return GestureDetector(
+                  onTap: () {
+                    showDialog(
+                      context: context,
+                      builder: (_) => AlertDialog(
+                        title: Text('${g['emoji']} ${g['title']}'),
+                        content: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${s.t('Отправитель', 'From')}: @${g['sender_username']}',
+                            ),
+                            Text(
+                              '${s.t('Стоимость', 'Value')}: ${g['price']} 🪙',
+                            ),
+                            if ((g['message_text'] as String).isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                '${s.t('Подпись', 'Note')}: ${g['message_text']}',
+                              ),
+                            ],
+                          ],
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: Text(s.t('Закрыть', 'Close')),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).cardColor,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: Colors.amber.withOpacity(0.35),
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          g['emoji'].toString(),
+                          style: const TextStyle(fontSize: 34),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          g['title'].toString(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '@${g['sender_username']}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: Colors.grey.shade400,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class ProfileSettingsScreen extends StatefulWidget {
+  final AppSettings settings;
+  final Map<String, dynamic>? profile;
+  final Future<void> Function() onUpdated;
+
+  const ProfileSettingsScreen({
+    super.key,
+    required this.settings,
+    required this.profile,
+    required this.onUpdated,
+  });
+
+  @override
+  State<ProfileSettingsScreen> createState() => _ProfileSettingsScreenState();
+}
+
+class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
+  late TextEditingController _usernameCtrl;
+  bool _saving = false;
+
+  String get _myId => supabase.auth.currentUser!.id;
+
+  @override
+  void initState() {
+    super.initState();
+    _usernameCtrl = TextEditingController(
+      text: widget.profile?['username']?.toString() ?? '',
+    );
+  }
+
+  Future<void> _saveUsername() async {
+    final s = widget.settings;
+    final clean = _usernameCtrl.text.trim().replaceAll('@', '');
+    if (clean.length < 3) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            s.t(
+              'Никнейм должен содержать минимум 3 символа',
+              'Username must be at least 3 characters',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _saving = true);
+    try {
+      await supabase
+          .from('profiles')
+          .update({'username': clean})
+          .eq('id', _myId);
+      await widget.onUpdated();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(s.t('Никнейм обновлён!', 'Username updated!')),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _pickWallpaper() async {
+    final picker = ImagePicker();
+    final file = await picker.pickImage(source: ImageSource.gallery);
+    if (file != null) {
+      widget.settings.setWallpaper(file.path);
+    }
+  }
+
+  Future<void> _configurePin() async {
+    final s = widget.settings;
+    final ctrl = TextEditingController();
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.t('Установка PIN-кода (4 цифры)', 'Set 4-digit PIN')),
+        content: TextField(
+          controller: ctrl,
+          maxLength: 4,
+          keyboardType: TextInputType.number,
+          obscureText: true,
+          decoration: const InputDecoration(hintText: '0000'),
+        ),
+        actions: [
+          if (s.hasPin)
+            TextButton(
+              onPressed: () {
+                s.setPin(null);
+                Navigator.pop(ctx);
+              },
+              child: Text(
+                s.t('Отключить PIN', 'Disable PIN'),
+                style: const TextStyle(color: Colors.redAccent),
+              ),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(s.t('Отмена', 'Cancel')),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (ctrl.text.length == 4) {
+                s.setPin(ctrl.text);
+                Navigator.pop(ctx);
+              }
+            },
+            child: Text(s.t('Сохранить', 'Save')),
           ),
         ],
       ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _usernameCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.settings;
+    return AnimatedBuilder(
+      animation: s,
+      builder: (context, _) {
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(s.t('Настройки профиля', 'Profile Settings')),
+          ),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              TextField(
+                controller: _usernameCtrl,
+                decoration: InputDecoration(
+                  labelText: s.t('Ваш @username', 'Your @username'),
+                  prefixText: '@',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              ElevatedButton(
+                onPressed: _saving ? null : _saveUsername,
+                child: Text(s.t('Сохранить @username', 'Save @username')),
+              ),
+              const Divider(height: 32),
+              Text(
+                s.t('Тема оформления', 'App Theme'),
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Blue (Telegram)'),
+                    selected: s.themeName == 'blue',
+                    onSelected: (_) => s.setTheme('blue'),
+                  ),
+                  ChoiceChip(
+                    label: const Text('AMOLED Black'),
+                    selected: s.themeName == 'amoled',
+                    onSelected: (_) => s.setTheme('amoled'),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Light'),
+                    selected: s.themeName == 'light',
+                    onSelected: (_) => s.setTheme('light'),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Purple'),
+                    selected: s.themeName == 'purple',
+                    onSelected: (_) => s.setTheme('purple'),
+                  ),
+                ],
+              ),
+              const Divider(height: 32),
+              ListTile(
+                leading: const Icon(Icons.wallpaper),
+                title: Text(s.t('Обои чата из галереи', 'Chat Wallpaper')),
+                subtitle: Text(
+                  s.wallpaperPath != null
+                      ? s.t('Установлены', 'Custom wallpaper set')
+                      : s.t('По умолчанию', 'Default'),
+                ),
+                trailing: s.wallpaperPath != null
+                    ? IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => s.setWallpaper(null),
+                      )
+                    : null,
+                onTap: _pickWallpaper,
+              ),
+              ListTile(
+                leading: const Icon(Icons.lock_outline),
+                title: Text(s.t('PIN-код при входе', 'App Passcode PIN')),
+                subtitle: Text(
+                  s.hasPin
+                      ? s.t('Включён', 'Enabled')
+                      : s.t('Выключен', 'Disabled'),
+                ),
+                onTap: _configurePin,
+              ),
+              ListTile(
+                leading: const Icon(Icons.language),
+                title: Text(s.t('Язык интерфейса', 'Language')),
+                trailing: DropdownButton<String>(
+                  value: s.lang,
+                  items: const [
+                    DropdownMenuItem(value: 'ru', child: Text('Русский')),
+                    DropdownMenuItem(value: 'en', child: Text('English')),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) s.setLang(val);
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class MyGiftsScreen extends StatefulWidget {
+  final AppSettings settings;
+  const MyGiftsScreen({super.key, required this.settings});
+
+  @override
+  State<MyGiftsScreen> createState() => _MyGiftsScreenState();
+}
+
+class _MyGiftsScreenState extends State<MyGiftsScreen> {
+  bool _loading = true;
+  List<Map<String, dynamic>> _gifts = [];
+
+  String get _myId => supabase.auth.currentUser!.id;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMyGifts();
+  }
+
+  Future<void> _loadMyGifts() async {
+    try {
+      final res = await supabase
+          .from('user_gifts')
+          .select()
+          .eq('user_id', _myId)
+          .order('created_at', ascending: false);
+
+      final rows = List<Map<String, dynamic>>.from(res as List);
+      if (rows.isEmpty) {
+        if (mounted) setState(() => _loading = false);
+        return;
+      }
+
+      final giftIds = rows.map((e) => e['gift_id']).toSet().toList();
+      final catRes = await supabase
+          .from('gifts_catalog')
+          .select()
+          .inFilter('id', giftIds);
+
+      final catMap = <String, Map<String, dynamic>>{};
+      for (final c in (catRes as List)) {
+        catMap[c['id'].toString()] = Map<String, dynamic>.from(c);
+      }
+
+      final merged = rows.map((r) {
+        final cat = catMap[r['gift_id'].toString()];
+        return {
+          'emoji': cat?['emoji'] ?? '🎁',
+          'title': cat?['title'] ?? 'Gift',
+          'price': cat?['price'] ?? 0,
+          'message_text': r['message_text'] ?? '',
+        };
+      }).toList();
+
+      if (mounted) {
+        setState(() {
+          _gifts = merged;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.settings;
+    return Scaffold(
+      appBar: AppBar(title: Text(s.t('Мои подарки', 'My Gifts'))),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _gifts.isEmpty
+              ? Center(
+                  child: Text(
+                    s.t('У вас пока нет подарков', 'No gifts yet'),
+                  ),
+                )
+              : GridView.builder(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: _gifts.length,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 3,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: 0.85,
+                  ),
+                  itemBuilder: (_, index) {
+                    final g = _gifts[index];
+                    return Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).cardColor,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: Colors.amber.withOpacity(0.4),
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            g['emoji'].toString(),
+                            style: const TextStyle(fontSize: 36),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            g['title'].toString(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            '${g['price']} 🪙',
+                            style: const TextStyle(
+                              color: Colors.amber,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+    );
+  }
+}
+
+class BlockedUsersScreen extends StatefulWidget {
+  final AppSettings settings;
+  const BlockedUsersScreen({super.key, required this.settings});
+
+  @override
+  State<BlockedUsersScreen> createState() => _BlockedUsersScreenState();
+}
+
+class _BlockedUsersScreenState extends State<BlockedUsersScreen> {
+  bool _loading = true;
+  List<Map<String, dynamic>> _blockedProfiles = [];
+
+  String get _myId => supabase.auth.currentUser!.id;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBlocked();
+  }
+
+  Future<void> _loadBlocked() async {
+    try {
+      final rows = await supabase
+          .from('blocked_users')
+          .select('blocked_id')
+          .eq('blocker_id', _myId);
+
+      final ids =
+          (rows as List).map((e) => e['blocked_id'].toString()).toList();
+      if (ids.isEmpty) {
+        if (mounted) {
+          setState(() {
+            _blockedProfiles = [];
+            _loading = false;
+          });
+        }
+        return;
+      }
+
+      final profiles =
+          await supabase.from('profiles').select().inFilter('id', ids);
+
+      if (mounted) {
+        setState(() {
+          _blockedProfiles = List<Map<String, dynamic>>.from(profiles as List);
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _unblock(String blockedId) async {
+    await supabase
+        .from('blocked_users')
+        .delete()
+        .eq('blocker_id', _myId)
+        .eq('blocked_id', blockedId);
+    await _loadBlocked();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.settings;
+    return Scaffold(
+      appBar: AppBar(title: Text(s.t('Чёрный список', 'Blocked Users'))),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _blockedProfiles.isEmpty
+              ? Center(
+                  child: Text(s.t('Список пуст', 'No blocked users')),
+                )
+              : ListView.builder(
+                  itemCount: _blockedProfiles.length,
+                  itemBuilder: (_, index) {
+                    final u = _blockedProfiles[index];
+                    return ListTile(
+                      leading: const Icon(Icons.person_off),
+                      title: Text('@${u['username'] ?? 'user'}'),
+                      trailing: TextButton(
+                        onPressed: () => _unblock(u['id'].toString()),
+                        child: Text(s.t('Разблокировать', 'Unblock')),
+                      ),
+                    );
+                  },
+                ),
     );
   }
 }
