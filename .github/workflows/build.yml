@@ -23,6 +23,12 @@ jobs:
           flutter config --no-enable-swift-package-manager
           flutter create --platforms=ios .
           flutter pub add supabase_flutter shared_preferences image_picker record audioplayers camera video_player path_provider
+          python3 -c '
+          p = "pubspec.yaml"
+          s = open(p).read()
+          s += "\ndependency_overrides:\n  video_player_avfoundation: 2.6.5\n"
+          open(p, "w").write(s)
+          '
           flutter pub get
           /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryUsageDescription string 'Нужен доступ к фото для выбора аватарки и отправки картинок в чат'" ios/Runner/Info.plist || true
           /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'Нужен доступ к камере для записи видеокружочков и съемки фото'" ios/Runner/Info.plist || true
