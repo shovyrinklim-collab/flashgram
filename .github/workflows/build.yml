@@ -1,4 +1,4 @@
-name: Build Flashgram IPA
+name: Build Flashgram APK
 
 on:
   push:
@@ -9,69 +9,58 @@ permissions:
   contents: write
 
 jobs:
-  build-ios:
-    runs-on: macos-15-intel
+  build-android:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
 
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
 
-      - name: Setup Project
+      - name: Setup Android Project
         run: |
-          flutter config --no-enable-swift-package-manager
-          flutter create --platforms=ios .
-          flutter pub add supabase_flutter shared_preferences image_picker record audioplayers camera video_player path_provider
-          python3 -c '
-          p = "pubspec.yaml"
-          s = open(p).read()
-          s += "\ndependency_overrides:\n  video_player_avfoundation: 2.6.5\n"
-          open(p, "w").write(s)
-          '
+          flutter create --platforms=android .
+          flutter pub add supabase_flutter shared_preferences image_picker record audioplayers camera video_player path_provider "video_player_avfoundation:^2.6.0 <2.9.0"
           flutter pub get
-          /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryUsageDescription string 'Нужен доступ к фото для выбора аватарки и отправки картинок в чат'" ios/Runner/Info.plist || true
-          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'Нужен доступ к камере для записи видеокружочков и съемки фото'" ios/Runner/Info.plist || true
-          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'Нужен доступ к микрофону для записи голосовых сообщений и кружочков'" ios/Runner/Info.plist || true
-          cd ios && pod install && cd ..
           python3 -c '
-          p = "ios/Runner.xcodeproj/project.pbxproj"
-          s = open(p).read()
-          patch = """DEVELOPMENT_TEAM = 0000000000;
-          				CODE_SIGNING_ALLOWED = NO;
-          				CODE_SIGNING_REQUIRED = NO;
-          				CODE_SIGNING_IDENTITY = "";
-          				EXPANDED_CODE_SIGN_IDENTITY = "";
-          				PRODUCT_BUNDLE_IDENTIFIER ="""
-          s = s.replace("PRODUCT_BUNDLE_IDENTIFIER =", patch)
-          open(p, "w").write(s)
+          import glob, re
+
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          m = open(manifest_path).read()
+          perms = """    <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.CAMERA"/>
+              <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+              <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
+          """
+          if "android.permission.CAMERA" not in m:
+              m = m.replace("<application", perms + "\n    <application", 1)
+          open(manifest_path, "w").write(m)
+
+          for gf in glob.glob("android/app/build.gradle*"):
+              g = open(gf).read()
+              g = re.sub(r"minSdk\s*=\s*\w+", "minSdk = 23", g)
+              g = re.sub(r"minSdkVersion\s+\w+", "minSdkVersion 23", g)
+              open(gf, "w").write(g)
           '
-          echo "CODE_SIGNING_ALLOWED=NO" >> ios/Flutter/Release.xcconfig
-          echo "CODE_SIGNING_REQUIRED=NO" >> ios/Flutter/Release.xcconfig
-          echo "CODE_SIGNING_IDENTITY=" >> ios/Flutter/Release.xcconfig
-          echo "EXPANDED_CODE_SIGN_IDENTITY=" >> ios/Flutter/Release.xcconfig
 
-      - name: Build Unsigned IPA
+      - name: Build Android APK
         run: |
-          flutter build ios --release --no-codesign
-          rm -rf Payload Flashgram.ipa Flashgram-iOS-IPA.zip
-          mkdir -p Payload
-          cp -R build/ios/iphoneos/Runner.app Payload/
-          ditto -c -k --sequesterRsrc --keepParent Payload Flashgram.ipa
-          ditto -c -k --sequesterRsrc Flashgram.ipa Flashgram-iOS-IPA.zip
-          ls -lh Flashgram.ipa Flashgram-iOS-IPA.zip
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk Flashgram.apk
+          ls -lh Flashgram.apk
 
-      - name: Upload IPA Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Flashgram-iOS-IPA
-          path: Flashgram.ipa
-
-      - name: Publish IPA ZIP to Release
+      - name: Publish APK to Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: Flashgram Latest Build
-          files: Flashgram-iOS-IPA.zip
+          files: Flashgram.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
