@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-const String projectId = 'ljmoejwbzymyjsfqincl';
-const String supabaseUrl = 'https://$projectId.supabase.co';
+final String supabaseUrl = Uri.https('ljmoejwbzymyjsfqincl.supabase.co').toString();
 const String supabaseAnonKey = 'sb_publishable_OjMKqSmebPmvEvL_Y-wWcw_9xoF8yVT';
 
 Future<void> main() async {
@@ -163,7 +162,7 @@ class _AuthScreenState extends State<AuthScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.redAccent),
+          SnackBar(content: Text('URL: $supabaseUrl | Ошибка: $e'), backgroundColor: Colors.redAccent),
         );
       }
     } finally {
@@ -182,7 +181,7 @@ class _AuthScreenState extends State<AuthScreen> {
             children: [
               const Icon(Icons.flash_on_rounded, size: 80, color: Color(0xFF5288C1)),
               const SizedBox(height: 12),
-              const Text('Flashgram', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+              const Text('Flashgram v2', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
               const SizedBox(height: 8),
               Text(
                 _isLogin
