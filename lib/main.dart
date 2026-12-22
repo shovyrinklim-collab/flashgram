@@ -1949,12 +1949,6 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
 
                               setSheetState(() => buying = true);
                               try {
-                                final newBalance = myCoins - price;
-                                await supabase
-                                    .from('profiles')
-                                    .update({'coins': newBalance})
-                                    .eq('id', _myId);
-
                                 final giftEmoji =
                                     selectedGift!['emoji']?.toString() ?? '🎁';
                                 final giftTitle =
@@ -1962,18 +1956,17 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                                         'Gift';
                                 final note = noteCtrl.text.trim();
 
-                                final insertedUg = await supabase
-                                    .from('user_gifts')
-                                    .insert({
-                                      'user_id': _peerId,
-                                      'sender_id': _myId,
-                                      'gift_id': selectedGift!['id'],
-                                      'message_text': note,
-                                    })
-                                    .select('id')
-                                    .single();
+                                final rpcRes = await supabase.rpc(
+                                  'buy_and_send_gift',
+                                  params: {
+                                    'p_recipient_id': _peerId,
+                                    'p_gift_id':
+                                        selectedGift!['id'].toString(),
+                                    'p_message_text': note,
+                                  },
+                                );
 
-                                final ugId = insertedUg['id'].toString();
+                                final ugId = rpcRes.toString();
 
                                 await supabase.from('messages').insert({
                                   'chat_id': widget.chatId,
