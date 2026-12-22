@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 final String supabaseUrl = Uri.https('ljmoejwbzymyjsfqincl.supabase.co').toString();
@@ -18,6 +20,9 @@ final supabase = Supabase.instance.client;
 class AppSettings extends ChangeNotifier {
   String lang = 'ru';
   String? pinCode;
+  String themeMode = 'blue'; // 'blue', 'amoled', 'light', 'purple'
+  String chatWallpaper = 'default'; // 'default', 'space', 'emerald', 'sunset', 'custom'
+  String? customWallpaperPath;
 
   void setLang(String newLang) {
     lang = newLang;
@@ -29,7 +34,113 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setTheme(String mode) {
+    themeMode = mode;
+    notifyListeners();
+  }
+
+  void setWallpaper(String wp) {
+    chatWallpaper = wp;
+    if (wp != 'custom') customWallpaperPath = null;
+    notifyListeners();
+  }
+
+  void setCustomWallpaper(String path) {
+    customWallpaperPath = path;
+    chatWallpaper = 'custom';
+    notifyListeners();
+  }
+
   String t(String ru, String en) => lang == 'ru' ? ru : en;
+
+  bool get isLight => themeMode == 'light';
+
+  Color get scaffoldBg {
+    switch (themeMode) {
+      case 'amoled':
+        return const Color(0xFF000000);
+      case 'light':
+        return const Color(0xFFF0F2F5);
+      case 'purple':
+        return const Color(0xFF120D1D);
+      default:
+        return const Color(0xFF0E1621);
+    }
+  }
+
+  Color get surfaceBg {
+    switch (themeMode) {
+      case 'amoled':
+        return const Color(0xFF121212);
+      case 'light':
+        return const Color(0xFFFFFFFF);
+      case 'purple':
+        return const Color(0xFF1E1630);
+      default:
+        return const Color(0xFF17212B);
+    }
+  }
+
+  Color get accentColor {
+    switch (themeMode) {
+      case 'purple':
+        return const Color(0xFF9B6BFF);
+      default:
+        return const Color(0xFF5288C1);
+    }
+  }
+
+  Color get myBubbleColor {
+    switch (themeMode) {
+      case 'amoled':
+        return const Color(0xFF262626);
+      case 'light':
+        return const Color(0xFF5288C1);
+      case 'purple':
+        return const Color(0xFF5B3A9E);
+      default:
+        return const Color(0xFF2B5278);
+    }
+  }
+
+  BoxDecoration get chatBackgroundDecoration {
+    if (chatWallpaper == 'custom' && customWallpaperPath != null && File(customWallpaperPath!).existsSync()) {
+      return BoxDecoration(
+        image: DecorationImage(
+          image: FileImage(File(customWallpaperPath!)),
+          fit: BoxFit.cover,
+        ),
+      );
+    }
+    switch (chatWallpaper) {
+      case 'space':
+        return const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF090D16), Color(0xFF1A237E)],
+          ),
+        );
+      case 'emerald':
+        return const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF071A15), Color(0xFF133B30)],
+          ),
+        );
+      case 'sunset':
+        return const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF230E24), Color(0xFF4A192C)],
+          ),
+        );
+      default:
+        return BoxDecoration(color: scaffoldBg);
+    }
+  }
 }
 
 final appSettings = AppSettings();
@@ -45,31 +156,41 @@ class _FlashgramAppState extends State<FlashgramApp> {
   @override
   void initState() {
     super.initState();
-    appSettings.addListener(() => setState(() {}));
+    appSettings.addListener(() {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final base = appSettings.isLight ? ThemeData.light() : ThemeData.dark();
     return MaterialApp(
       title: 'Flashgram',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF0E1621),
-        primaryColor: const Color(0xFF2B5278),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF17212B),
+      theme: base.copyWith(
+        scaffoldBackgroundColor: appSettings.scaffoldBg,
+        primaryColor: appSettings.accentColor,
+        appBarTheme: AppBarTheme(
+          backgroundColor: appSettings.surfaceBg,
+          foregroundColor: appSettings.isLight ? Colors.black87 : Colors.white,
           elevation: 0,
         ),
-        bottomNavigationBarTheme: const BottomNavigationBarThemeData(
-          backgroundColor: Color(0xFF17212B),
-          selectedItemColor: Color(0xFF5288C1),
-          unselectedItemColor: Color(0xFF6C7883),
+        elevatedButtonTheme: ElevatedButtonThemeData(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: appSettings.accentColor,
+            foregroundColor: Colors.white,
+          ),
+        ),
+        bottomNavigationBarTheme: BottomNavigationBarThemeData(
+          backgroundColor: appSettings.surfaceBg,
+          selectedItemColor: appSettings.accentColor,
+          unselectedItemColor: const Color(0xFF6C7883),
           type: BottomNavigationBarType.fixed,
         ),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF5288C1),
-          secondary: Color(0xFF2B5278),
-          surface: Color(0xFF17212B),
+        colorScheme: base.colorScheme.copyWith(
+          primary: appSettings.accentColor,
+          onPrimary: Colors.white,
+          surface: appSettings.surfaceBg,
         ),
       ),
       home: supabase.auth.currentSession == null
@@ -98,7 +219,7 @@ class _PinLockScreenState extends State<PinLockScreen> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.lock_outline, size: 64, color: Color(0xFF5288C1)),
+              Icon(Icons.lock_outline, size: 64, color: appSettings.accentColor),
               const SizedBox(height: 16),
               Text(appSettings.t('Введите код-пароль', 'Enter Passcode'),
                   style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
@@ -112,7 +233,7 @@ class _PinLockScreenState extends State<PinLockScreen> {
                 style: const TextStyle(fontSize: 24, letterSpacing: 12),
                 decoration: InputDecoration(
                   filled: true,
-                  fillColor: const Color(0xFF17212B),
+                  fillColor: appSettings.surfaceBg,
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                 ),
                 onChanged: (val) {
@@ -162,7 +283,7 @@ class _AuthScreenState extends State<AuthScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('URL: $supabaseUrl | Ошибка: $e'), backgroundColor: Colors.redAccent),
+          SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.redAccent),
         );
       }
     } finally {
@@ -179,9 +300,9 @@ class _AuthScreenState extends State<AuthScreen> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.flash_on_rounded, size: 80, color: Color(0xFF5288C1)),
+              Icon(Icons.flash_on_rounded, size: 80, color: appSettings.accentColor),
               const SizedBox(height: 12),
-              const Text('Flashgram v2', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+              const Text('Flashgram', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
               const SizedBox(height: 8),
               Text(
                 _isLogin
@@ -196,7 +317,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 decoration: InputDecoration(
                   hintText: 'Email',
                   filled: true,
-                  fillColor: const Color(0xFF17212B),
+                  fillColor: appSettings.surfaceBg,
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                 ),
               ),
@@ -207,7 +328,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 decoration: InputDecoration(
                   hintText: appSettings.t('Пароль', 'Password'),
                   filled: true,
-                  fillColor: const Color(0xFF17212B),
+                  fillColor: appSettings.surfaceBg,
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                 ),
               ),
@@ -217,15 +338,11 @@ class _AuthScreenState extends State<AuthScreen> {
                 height: 50,
                 child: ElevatedButton(
                   onPressed: _loading ? null : _submit,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF5288C1),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
                   child: _loading
                       ? const CircularProgressIndicator(color: Colors.white)
                       : Text(
                           _isLogin ? appSettings.t('Войти', 'Log In') : appSettings.t('Создать аккаунт', 'Create Account'),
-                          style: const TextStyle(fontSize: 16, color: Colors.white),
+                          style: const TextStyle(fontSize: 16),
                         ),
                 ),
               ),
@@ -235,7 +352,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   _isLogin
                       ? appSettings.t('Нет аккаунта? Зарегистрироваться', 'No account? Sign Up')
                       : appSettings.t('Уже есть аккаунт? Войти', 'Have an account? Log In'),
-                  style: const TextStyle(color: Color(0xFF5288C1)),
+                  style: TextStyle(color: appSettings.accentColor),
                 ),
               ),
             ],
@@ -256,22 +373,28 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _currentIndex = 0;
 
-  final List<Widget> _pages = const [
-    ChatsTab(),
-    GiftsTab(),
-    SettingsAndProfileTab(),
-  ];
+  @override
+  void initState() {
+    super.initState();
+    appSettings.addListener(() {
+      if (mounted) setState(() {});
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final pages = const [
+      ChatsTab(),
+      SettingsAndProfileTab(),
+    ];
+
     return Scaffold(
-      body: _pages[_currentIndex],
+      body: pages[_currentIndex],
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _currentIndex,
         onTap: (index) => setState(() => _currentIndex = index),
         items: [
           BottomNavigationBarItem(icon: const Icon(Icons.chat_bubble_rounded), label: appSettings.t('Чаты', 'Chats')),
-          BottomNavigationBarItem(icon: const Icon(Icons.card_giftcard), label: appSettings.t('Подарки', 'Gifts')),
           BottomNavigationBarItem(icon: const Icon(Icons.settings), label: appSettings.t('Настройки', 'Settings')),
         ],
       ),
@@ -299,37 +422,41 @@ class _ChatsTabState extends State<ChatsTab> {
   Future<void> _loadChats() async {
     final myId = supabase.auth.currentUser?.id;
     if (myId == null) return;
-    setState(() => _loading = true);
+    if (mounted) setState(() => _loading = true);
 
-    final memberships = await supabase
-        .from('chat_members')
-        .select('chat_id, is_pinned')
-        .eq('user_id', myId);
-
-    List<Map<String, dynamic>> loaded = [];
-    for (var m in memberships) {
-      final chatId = m['chat_id'];
-      final otherMember = await supabase
+    try {
+      final memberships = await supabase
           .from('chat_members')
-          .select('user_id, profiles(id, username, email, full_name)')
-          .eq('chat_id', chatId)
-          .neq('user_id', myId)
-          .maybeSingle();
+          .select('chat_id, is_pinned')
+          .eq('user_id', myId);
 
-      final profile = otherMember?['profiles'];
-      loaded.add({
-        'chat_id': chatId,
-        'is_pinned': m['is_pinned'] ?? false,
-        'other_user': profile,
-      });
-    }
+      List<Map<String, dynamic>> loaded = [];
+      for (var m in memberships) {
+        final chatId = m['chat_id'];
+        final otherMember = await supabase
+            .from('chat_members')
+            .select('user_id, profiles(id, username, email, full_name)')
+            .eq('chat_id', chatId)
+            .neq('user_id', myId)
+            .maybeSingle();
 
-    loaded.sort((a, b) => (b['is_pinned'] ? 1 : 0).compareTo(a['is_pinned'] ? 1 : 0));
-    if (mounted) {
-      setState(() {
-        _chats = loaded;
-        _loading = false;
-      });
+        final profile = otherMember?['profiles'];
+        loaded.add({
+          'chat_id': chatId,
+          'is_pinned': m['is_pinned'] ?? false,
+          'other_user': profile,
+        });
+      }
+
+      loaded.sort((a, b) => (b['is_pinned'] ? 1 : 0).compareTo(a['is_pinned'] ? 1 : 0));
+      if (mounted) {
+        setState(() {
+          _chats = loaded;
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -348,7 +475,7 @@ class _ChatsTabState extends State<ChatsTab> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF17212B),
+        backgroundColor: appSettings.surfaceBg,
         title: Text(appSettings.t('Найти собеседника', 'Find User')),
         content: TextField(
           controller: searchCtrl,
@@ -362,7 +489,6 @@ class _ChatsTabState extends State<ChatsTab> {
             child: Text(appSettings.t('Отмена', 'Cancel')),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF5288C1)),
             onPressed: () async {
               final query = searchCtrl.text.trim().replaceAll('@', '').toLowerCase();
               Navigator.pop(ctx);
@@ -401,7 +527,7 @@ class _ChatsTabState extends State<ChatsTab> {
                 );
               }
             },
-            child: Text(appSettings.t('Написать', 'Chat')),
+            child: Text(appSettings.t('Найти', 'Find')),
           ),
         ],
       ),
@@ -432,7 +558,7 @@ class _ChatsTabState extends State<ChatsTab> {
                 )
               : ListView.separated(
                   itemCount: _chats.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFF17212B)),
+                  separatorBuilder: (_, __) => const Divider(height: 1),
                   itemBuilder: (context, i) {
                     final item = _chats[i];
                     final peer = item['other_user'] ?? {};
@@ -441,7 +567,7 @@ class _ChatsTabState extends State<ChatsTab> {
 
                     return ListTile(
                       leading: CircleAvatar(
-                        backgroundColor: const Color(0xFF5288C1),
+                        backgroundColor: appSettings.accentColor,
                         child: Text(name[0].toUpperCase(), style: const TextStyle(color: Colors.white)),
                       ),
                       title: Row(
@@ -449,7 +575,7 @@ class _ChatsTabState extends State<ChatsTab> {
                           Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
                           if (pinned) ...[
                             const SizedBox(width: 6),
-                            const Icon(Icons.push_pin, size: 16, color: Color(0xFF5288C1)),
+                            Icon(Icons.push_pin, size: 16, color: appSettings.accentColor),
                           ],
                         ],
                       ),
@@ -470,7 +596,7 @@ class _ChatsTabState extends State<ChatsTab> {
                   },
                 ),
       floatingActionButton: FloatingActionButton(
-        backgroundColor: const Color(0xFF5288C1),
+        backgroundColor: appSettings.accentColor,
         onPressed: _openNewChatDialog,
         child: const Icon(Icons.edit, color: Colors.white),
       ),
@@ -551,6 +677,16 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
       appBar: AppBar(
         title: Text(peerTitle),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.card_giftcard, color: Colors.amber),
+            onPressed: () {
+              showModalBottomSheet(
+                context: context,
+                backgroundColor: appSettings.surfaceBg,
+                builder: (_) => GiftStoreSheet(defaultRecipient: widget.peer['username'] ?? widget.peer['email'] ?? ''),
+              );
+            },
+          ),
           IconButton(icon: const Icon(Icons.call), onPressed: () => _showSoon('Аудиозвонки')),
           IconButton(icon: const Icon(Icons.videocam), onPressed: () => _showSoon('Видеозвонки')),
           PopupMenuButton<String>(
@@ -566,280 +702,238 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: StreamBuilder<List<Map<String, dynamic>>>(
-              stream: supabase
-                  .from('messages')
-                  .stream(primaryKey: ['id'])
-                  .eq('chat_id', widget.chatId)
-                  .order('created_at', ascending: true),
-              builder: (context, snapshot) {
-                if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final msgs = snapshot.data!;
-                return ListView.builder(
-                  padding: const EdgeInsets.all(12),
-                  itemCount: msgs.length,
-                  itemBuilder: (context, i) {
-                    final m = msgs[i];
-                    final isMe = m['sender_id'] == myId;
-                    return Align(
-                      alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(vertical: 4),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
-                        decoration: BoxDecoration(
-                          color: isMe ? const Color(0xFF2B5278) : const Color(0xFF182533),
-                          borderRadius: BorderRadius.circular(16),
+      body: Container(
+        decoration: appSettings.chatBackgroundDecoration,
+        child: Column(
+          children: [
+            Expanded(
+              child: StreamBuilder<List<Map<String, dynamic>>>(
+                stream: supabase
+                    .from('messages')
+                    .stream(primaryKey: ['id'])
+                    .eq('chat_id', widget.chatId)
+                    .order('created_at', ascending: true),
+                builder: (context, snapshot) {
+                  if (!snapshot.hasData) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final msgs = snapshot.data!;
+                  return ListView.builder(
+                    padding: const EdgeInsets.all(12),
+                    itemCount: msgs.length,
+                    itemBuilder: (context, i) {
+                      final m = msgs[i];
+                      final isMe = m['sender_id'] == myId;
+                      return Align(
+                        alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
+                          decoration: BoxDecoration(
+                            color: isMe ? appSettings.myBubbleColor : appSettings.surfaceBg.withOpacity(0.92),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Text(
+                            m['content'] ?? '',
+                            style: TextStyle(
+                              fontSize: 16,
+                              color: isMe ? Colors.white : (appSettings.isLight ? Colors.black87 : Colors.white),
+                            ),
+                          ),
                         ),
-                        child: Text(m['content'] ?? '', style: const TextStyle(fontSize: 16)),
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
-          ),
-          if (_isBlocked)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              color: Colors.redAccent.withOpacity(0.2),
-              child: const Text('Вы заблокировали этот контакт', textAlign: TextAlign.center),
-            )
-          else
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              color: const Color(0xFF17212B),
-              child: SafeArea(
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.attach_file, color: Color(0xFF6C7883)),
-                      onPressed: () => _showSoon('Отправка фото и файлов'),
-                    ),
-                    Expanded(
-                      child: TextField(
-                        controller: _msgCtrl,
-                        decoration: InputDecoration(
-                          hintText: appSettings.t('Сообщение...', 'Message...'),
-                          border: InputBorder.none,
-                        ),
-                        onSubmitted: (_) => _sendMessage(),
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.mic, color: Color(0xFF6C7883)),
-                      onPressed: () => _showSoon('Голосовые и видеокружки'),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.send, color: Color(0xFF5288C1)),
-                      onPressed: _sendMessage,
-                    ),
-                  ],
-                ),
+                      );
+                    },
+                  );
+                },
               ),
             ),
-        ],
+            if (_isBlocked)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                color: Colors.redAccent.withOpacity(0.2),
+                child: const Text('Вы заблокировали этот контакт', textAlign: TextAlign.center),
+              )
+            else
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                color: appSettings.surfaceBg,
+                child: SafeArea(
+                  child: Row(
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.attach_file, color: Color(0xFF6C7883)),
+                        onPressed: () => _showSoon('Отправка фото и файлов'),
+                      ),
+                      Expanded(
+                        child: TextField(
+                          controller: _msgCtrl,
+                          decoration: InputDecoration(
+                            hintText: appSettings.t('Сообщение...', 'Message...'),
+                            border: InputBorder.none,
+                          ),
+                          onSubmitted: (_) => _sendMessage(),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.mic, color: Color(0xFF6C7883)),
+                        onPressed: () => _showSoon('Голосовые и видеокружки'),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.send, color: appSettings.accentColor),
+                        onPressed: _sendMessage,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class GiftsTab extends StatefulWidget {
-  const GiftsTab({super.key});
+class GiftStoreSheet extends StatelessWidget {
+  final String defaultRecipient;
+  final VoidCallback? onGiftSent;
 
-  @override
-  State<GiftsTab> createState() => _GiftsTabState();
-}
+  const GiftStoreSheet({super.key, this.defaultRecipient = '', this.onGiftSent});
 
-class _GiftsTabState extends State<GiftsTab> {
-  List<Map<String, dynamic>> _gifts = [];
-  int _myCoins = 100;
+  static const List<Map<String, dynamic>> catalog = [
+    {'id': '11111111-1111-1111-1111-111111111111', 'name': 'Плюшевый мишка', 'icon': '🧸', 'price': 15},
+    {'id': '22222222-2222-2222-2222-222222222222', 'name': 'Красное сердце', 'icon': '❤️', 'price': 15},
+    {'id': '33333333-3333-3333-3333-333333333333', 'name': 'Букет цветов', 'icon': '💐', 'price': 25},
+    {'id': '44444444-4444-4444-4444-444444444444', 'name': 'Праздничный торт', 'icon': '🎂', 'price': 50},
+    {'id': '55555555-5555-5555-5555-555555555555', 'name': 'Ракета Flashgram', 'icon': '🚀', 'price': 50},
+    {'id': '66666666-6666-6666-6666-666666666666', 'name': 'Золотая корона', 'icon': '👑', 'price': 100},
+  ];
 
-  @override
-  void initState() {
-    super.initState();
-    _loadData();
-  }
-
-  Future<void> _loadData() async {
-    final myId = supabase.auth.currentUser?.id;
-    final data = await supabase.from('gifts_catalog').select().order('price_coins', ascending: true);
-    if (myId != null) {
-      final me = await supabase.from('profiles').select('coins_balance').eq('id', myId).maybeSingle();
-      if (me != null) _myCoins = me['coins_balance'] as int;
-    }
-    if (mounted) setState(() => _gifts = List<Map<String, dynamic>>.from(data));
-  }
-
-  void _openSendGiftDialog(Map<String, dynamic> gift) {
-    final recipientCtrl = TextEditingController();
+  void _confirmGift(BuildContext context, Map<String, dynamic> gift) {
+    final toCtrl = TextEditingController(text: defaultRecipient);
     final noteCtrl = TextEditingController();
 
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF17212B),
-        title: Row(
-          children: [
-            Text(gift['image_url'] ?? '🎁', style: const TextStyle(fontSize: 28)),
-            const SizedBox(width: 8),
-            Expanded(child: Text(gift['name'] ?? '')),
-          ],
-        ),
+        backgroundColor: appSettings.surfaceBg,
+        title: Text('${gift['icon']} ${gift['name']} (${gift['price']} монет)'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
-              controller: recipientCtrl,
+              controller: toCtrl,
               decoration: const InputDecoration(
                 labelText: 'Кому (@username или email)',
-                hintText: 'Оставьте пустым, чтобы купить себе',
+                hintText: 'Пусто = купить себе в профиль',
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             TextField(
               controller: noteCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Подпись к подарку (необязательно)',
-              ),
+              decoration: const InputDecoration(labelText: 'Подпись к подарку'),
             ),
           ],
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF5288C1)),
             onPressed: () async {
               Navigator.pop(ctx);
-              await _processGiftPurchase(
-                gift,
-                recipientCtrl.text.trim().replaceAll('@', '').toLowerCase(),
-                noteCtrl.text.trim(),
-              );
+              final myId = supabase.auth.currentUser!.id;
+              final me = await supabase.from('profiles').select().eq('id', myId).single();
+              final coins = me['coins_balance'] as int;
+              final price = gift['price'] as int;
+
+              if (coins < price) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Недостаточно монет!')));
+                }
+                return;
+              }
+
+              String targetId = myId;
+              final query = toCtrl.text.trim().replaceAll('@', '').toLowerCase();
+              if (query.isNotEmpty) {
+                final found = await supabase
+                    .from('profiles')
+                    .select()
+                    .or('username.eq.$query,email.eq.$query')
+                    .maybeSingle();
+                if (found == null) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Получатель не найден')));
+                  }
+                  return;
+                }
+                targetId = found['id'];
+              }
+
+              await supabase.from('profiles').update({'coins_balance': coins - price}).eq('id', myId);
+              await supabase.from('user_gifts').insert({
+                'gift_id': gift['id'],
+                'owner_id': targetId,
+                'sender_id': myId,
+                'message_text': noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
+              });
+
+              onGiftSent?.call();
+              if (context.mounted) {
+                Navigator.pop(context);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Подарок ${gift['icon']} отправлен!')),
+                );
+              }
             },
-            child: Text('Отправить за ${gift['price_coins']} монет'),
+            child: const Text('Подарить'),
           ),
         ],
       ),
     );
   }
 
-  Future<void> _processGiftPurchase(Map<String, dynamic> gift, String targetQuery, String note) async {
-    final myId = supabase.auth.currentUser!.id;
-    final me = await supabase.from('profiles').select().eq('id', myId).single();
-    final coins = me['coins_balance'] as int;
-    final price = gift['price_coins'] as int;
-
-    if (coins < price) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Недостаточно монет!')));
-      }
-      return;
-    }
-
-    String targetId = myId;
-    String targetName = 'себе в профиль';
-
-    if (targetQuery.isNotEmpty) {
-      final found = await supabase
-          .from('profiles')
-          .select()
-          .or('username.eq.$targetQuery,email.eq.$targetQuery')
-          .maybeSingle();
-
-      if (found == null) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Получатель не найден!')));
-        }
-        return;
-      }
-      targetId = found['id'];
-      targetName = found['username'] != null ? '@${found['username']}' : found['email'];
-    }
-
-    await supabase.from('profiles').update({'coins_balance': coins - price}).eq('id', myId);
-    await supabase.from('user_gifts').insert({
-      'gift_id': gift['id'],
-      'owner_id': targetId,
-      'sender_id': myId,
-      'message_text': note.isEmpty ? null : note,
-    });
-
-    _loadData();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Подарок ${gift['image_url']} отправлен ($targetName)!')),
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Магазин подарков'),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Center(
-              child: Row(
-                children: [
-                  const Icon(Icons.monetization_on, color: Colors.amber, size: 20),
-                  const SizedBox(width: 4),
-                  Text('$_myCoins', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                ],
+    return Container(
+      padding: const EdgeInsets.all(16),
+      height: 360,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Отправить подарок', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 12),
+          Expanded(
+            child: GridView.builder(
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 3,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
               ),
+              itemCount: catalog.length,
+              itemBuilder: (ctx, i) {
+                final g = catalog[i];
+                return GestureDetector(
+                  onTap: () => _confirmGift(context, g),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: appSettings.scaffoldBg,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(g['icon'], style: const TextStyle(fontSize: 34)),
+                        const SizedBox(height: 4),
+                        Text('${g['price']} монет', style: const TextStyle(fontSize: 12, color: Colors.amber)),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ],
-      ),
-      body: GridView.builder(
-        padding: const EdgeInsets.all(16),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 2,
-          crossAxisSpacing: 12,
-          mainAxisSpacing: 12,
-          childAspectRatio: 0.85,
-        ),
-        itemCount: _gifts.length,
-        itemBuilder: (context, i) {
-          final g = _gifts[i];
-          return GestureDetector(
-            onTap: () => _openSendGiftDialog(g),
-            child: Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF17212B),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(g['image_url'] ?? '🎁', style: const TextStyle(fontSize: 48)),
-                  const SizedBox(height: 8),
-                  Text(g['name'] ?? '', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  if (g['is_nft'] == true)
-                    const Text('Редкий подарок', style: TextStyle(color: Colors.amber, fontSize: 11)),
-                  const Spacer(),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF5288C1),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text('🎁 ${g['price_coins']} монет', style: const TextStyle(fontWeight: FontWeight.bold)),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
       ),
     );
   }
@@ -865,14 +959,16 @@ class _SettingsAndProfileTabState extends State<SettingsAndProfileTab> {
   Future<void> _loadData() async {
     final userId = supabase.auth.currentUser?.id;
     if (userId == null) return;
-    final p = await supabase.from('profiles').select().eq('id', userId).maybeSingle();
-    final g = await supabase.from('user_gifts').select('*, gifts_catalog(*)').eq('owner_id', userId);
-    if (mounted) {
-      setState(() {
-        _profile = p;
-        _myGifts = List<Map<String, dynamic>>.from(g);
-      });
-    }
+    try {
+      final p = await supabase.from('profiles').select().eq('id', userId).maybeSingle();
+      final g = await supabase.from('user_gifts').select('*, gifts_catalog(*)').eq('owner_id', userId);
+      if (mounted) {
+        setState(() {
+          _profile = p;
+          _myGifts = List<Map<String, dynamic>>.from(g);
+        });
+      }
+    } catch (_) {}
   }
 
   void _editUsername() {
@@ -880,13 +976,12 @@ class _SettingsAndProfileTabState extends State<SettingsAndProfileTab> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF17212B),
-        title: const Text('Изменить @username'),
-        content: TextField(controller: ctrl, decoration: const InputDecoration(hintText: 'Новый юзернейм')),
+        backgroundColor: appSettings.surfaceBg,
+        title: Text(appSettings.t('Изменить @username', 'Change @username')),
+        content: TextField(controller: ctrl, decoration: const InputDecoration(hintText: 'Например: boss')),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(appSettings.t('Отмена', 'Cancel'))),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF5288C1)),
             onPressed: () async {
               final val = ctrl.text.trim().replaceAll('@', '').toLowerCase();
               Navigator.pop(ctx);
@@ -894,13 +989,120 @@ class _SettingsAndProfileTabState extends State<SettingsAndProfileTab> {
               try {
                 await supabase.from('profiles').update({'username': val}).eq('id', supabase.auth.currentUser!.id);
                 _loadData();
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ник @$val установлен!')));
+                }
               } catch (e) {
                 if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Этот ник уже занят!')));
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка: $e')));
                 }
               }
             },
-            child: const Text('Сохранить'),
+            child: Text(appSettings.t('Сохранить', 'Save')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _chooseThemeDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        backgroundColor: appSettings.surfaceBg,
+        title: Text(appSettings.t('Тема интерфейса', 'App Theme')),
+        children: [
+          SimpleDialogOption(
+            onPressed: () {
+              appSettings.setTheme('blue');
+              Navigator.pop(ctx);
+            },
+            child: const Text('🔵 Night Blue (Telegram)'),
+          ),
+          SimpleDialogOption(
+            onPressed: () {
+              appSettings.setTheme('amoled');
+              Navigator.pop(ctx);
+            },
+            child: const Text('⚫ AMOLED Чёрный'),
+          ),
+          SimpleDialogOption(
+            onPressed: () {
+              appSettings.setTheme('light');
+              Navigator.pop(ctx);
+            },
+            child: const Text('⚪ Светлая (Белая)'),
+          ),
+          SimpleDialogOption(
+            onPressed: () {
+              appSettings.setTheme('purple');
+              Navigator.pop(ctx);
+            },
+            child: const Text('🟣 Фиолетовая ночь'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickGalleryWallpaper() async {
+    final picker = ImagePicker();
+    final XFile? image = await picker.pickImage(source: ImageSource.gallery);
+    if (image != null) {
+      appSettings.setCustomWallpaper(image.path);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(appSettings.t('Своё фото установлено на обои!', 'Custom photo set as wallpaper!'))),
+        );
+      }
+    }
+  }
+
+  void _chooseWallpaperDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        backgroundColor: appSettings.surfaceBg,
+        title: Text(appSettings.t('Обои в чатах', 'Chat Wallpaper')),
+        children: [
+          SimpleDialogOption(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _pickGalleryWallpaper();
+            },
+            child: Text(
+              appSettings.t('🖼 Выбрать своё фото из галереи', '🖼 Pick photo from gallery'),
+              style: TextStyle(fontWeight: FontWeight.bold, color: appSettings.accentColor),
+            ),
+          ),
+          const Divider(),
+          SimpleDialogOption(
+            onPressed: () {
+              appSettings.setWallpaper('default');
+              Navigator.pop(ctx);
+            },
+            child: const Text('🎨 Стандартный фон'),
+          ),
+          SimpleDialogOption(
+            onPressed: () {
+              appSettings.setWallpaper('space');
+              Navigator.pop(ctx);
+            },
+            child: const Text('🌌 Космос (Индиго)'),
+          ),
+          SimpleDialogOption(
+            onPressed: () {
+              appSettings.setWallpaper('emerald');
+              Navigator.pop(ctx);
+            },
+            child: const Text('🌲 Изумруд (Зелёный)'),
+          ),
+          SimpleDialogOption(
+            onPressed: () {
+              appSettings.setWallpaper('sunset');
+              Navigator.pop(ctx);
+            },
+            child: const Text('🌅 Закат (Бордовый)'),
           ),
         ],
       ),
@@ -912,29 +1114,68 @@ class _SettingsAndProfileTabState extends State<SettingsAndProfileTab> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF17212B),
-        title: const Text('Код-пароль (4 цифры)'),
+        backgroundColor: appSettings.surfaceBg,
+        title: Text(appSettings.t('Код-пароль (4 цифры)', 'Passcode (4 digits)')),
         content: TextField(
           controller: ctrl,
           keyboardType: TextInputType.number,
           maxLength: 4,
-          decoration: const InputDecoration(hintText: 'Оставьте пустым для отключения'),
+          decoration: InputDecoration(hintText: appSettings.t('Пусто = отключить', 'Empty = disable')),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(appSettings.t('Отмена', 'Cancel'))),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF5288C1)),
             onPressed: () {
               final pin = ctrl.text.trim();
               appSettings.setPin(pin.length == 4 ? pin : null);
               Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(pin.length == 4 ? 'Код-пароль установлен!' : 'Код-пароль отключён')),
-              );
+              setState(() {});
             },
             child: const Text('ОК'),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _openBlockedList() async {
+    final myId = supabase.auth.currentUser!.id;
+    final list = await supabase
+        .from('blocked_users')
+        .select('blocked_id, profiles!blocked_users_blocked_id_fkey(email, username)')
+        .eq('blocker_id', myId);
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: appSettings.surfaceBg,
+        title: Text(appSettings.t('Чёрный список', 'Blocked Users')),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: list.isEmpty
+              ? Text(appSettings.t('Список пуст', 'List is empty'))
+              : ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: list.length,
+                  itemBuilder: (_, i) {
+                    final p = list[i]['profiles'];
+                    return ListTile(
+                      title: Text(p?['username'] ?? p?['email'] ?? 'User'),
+                      trailing: TextButton(
+                        onPressed: () async {
+                          await supabase
+                              .from('blocked_users')
+                              .delete()
+                              .eq('blocker_id', myId)
+                              .eq('blocked_id', list[i]['blocked_id']);
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        },
+                        child: Text(appSettings.t('Разблокировать', 'Unblock')),
+                      ),
+                    );
+                  },
+                ),
+        ),
       ),
     );
   }
@@ -966,12 +1207,13 @@ class _SettingsAndProfileTabState extends State<SettingsAndProfileTab> {
         children: [
           Container(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: const Color(0xFF17212B), borderRadius: BorderRadius.circular(16)),
+            decoration: BoxDecoration(color: appSettings.surfaceBg, borderRadius: BorderRadius.circular(16)),
             child: Column(
               children: [
-                const CircleAvatar(radius: 36, backgroundColor: Color(0xFF5288C1), child: Icon(Icons.person, size: 36, color: Colors.white)),
+                CircleAvatar(radius: 36, backgroundColor: appSettings.accentColor, child: const Icon(Icons.person, size: 36, color: Colors.white)),
                 const SizedBox(height: 10),
-                Text(username != null ? '@$username' : 'Ник не задан', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                Text(username != null ? '@$username' : appSettings.t('Ник не задан', 'No username'),
+                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
                 Text(email, style: const TextStyle(color: Color(0xFF6C7883))),
                 const SizedBox(height: 12),
                 Row(
@@ -979,12 +1221,24 @@ class _SettingsAndProfileTabState extends State<SettingsAndProfileTab> {
                   children: [
                     const Icon(Icons.monetization_on, color: Colors.amber),
                     const SizedBox(width: 6),
-                    Text('$coins монет', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    Text('$coins ${appSettings.t('монет', 'coins')}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   ],
+                ),
+                const SizedBox(height: 12),
+                ElevatedButton.icon(
+                  icon: const Icon(Icons.card_giftcard),
+                  label: Text(appSettings.t('Подарить / Купить подарок', 'Send / Buy Gift')),
+                  onPressed: () {
+                    showModalBottomSheet(
+                      context: context,
+                      backgroundColor: appSettings.surfaceBg,
+                      builder: (_) => GiftStoreSheet(onGiftSent: _loadData),
+                    );
+                  },
                 ),
                 if (_myGifts.isNotEmpty) ...[
                   const SizedBox(height: 14),
-                  const Text('Подарки в профиле:', style: TextStyle(color: Color(0xFF6C7883), fontSize: 13)),
+                  Text(appSettings.t('Подарки в профиле:', 'Profile gifts:'), style: const TextStyle(color: Color(0xFF6C7883), fontSize: 13)),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
@@ -1001,7 +1255,7 @@ class _SettingsAndProfileTabState extends State<SettingsAndProfileTab> {
                         child: Container(
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF0E1621),
+                            color: appSettings.scaffoldBg,
                             borderRadius: BorderRadius.circular(12),
                           ),
                           child: Text(icon, style: const TextStyle(fontSize: 26)),
@@ -1015,76 +1269,55 @@ class _SettingsAndProfileTabState extends State<SettingsAndProfileTab> {
           ),
           const SizedBox(height: 16),
           Container(
-            decoration: BoxDecoration(color: const Color(0xFF17212B), borderRadius: BorderRadius.circular(16)),
+            decoration: BoxDecoration(color: appSettings.surfaceBg, borderRadius: BorderRadius.circular(16)),
             child: Column(
               children: [
                 ListTile(
-                  leading: const Icon(Icons.alternate_email, color: Color(0xFF5288C1)),
-                  title: const Text('Изменить @username'),
-                  subtitle: Text(username != null ? '@$username' : 'Нажмите, чтобы выбрать'),
+                  leading: Icon(Icons.alternate_email, color: appSettings.accentColor),
+                  title: Text(appSettings.t('Изменить @username', 'Change @username')),
+                  subtitle: Text(username != null ? '@$username' : appSettings.t('Нажмите, чтобы выбрать', 'Tap to choose')),
                   onTap: _editUsername,
                 ),
                 const Divider(height: 1),
                 ListTile(
+                  leading: const Icon(Icons.palette, color: Colors.orangeAccent),
+                  title: Text(appSettings.t('Тема интерфейса', 'App Theme')),
+                  subtitle: Text(appSettings.themeMode.toUpperCase()),
+                  onTap: _chooseThemeDialog,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.wallpaper, color: Colors.cyanAccent),
+                  title: Text(appSettings.t('Обои в чатах', 'Chat Wallpaper')),
+                  subtitle: Text(appSettings.chatWallpaper == 'custom'
+                      ? appSettings.t('Своё фото из галереи', 'Custom photo')
+                      : appSettings.chatWallpaper),
+                  onTap: _chooseWallpaperDialog,
+                ),
+                const Divider(height: 1),
+                ListTile(
                   leading: const Icon(Icons.lock, color: Colors.greenAccent),
-                  title: const Text('Конфиденциальность и код-пароль'),
-                  subtitle: Text(appSettings.pinCode != null ? 'Код-пароль включён' : 'Установить PIN-код на вход'),
+                  title: Text(appSettings.t('Конфиденциальность и код-пароль', 'Privacy & Passcode')),
+                  subtitle: Text(appSettings.pinCode != null
+                      ? appSettings.t('Код-пароль включён', 'Passcode enabled')
+                      : appSettings.t('Установить PIN-код на вход', 'Set PIN passcode')),
                   onTap: _setPinDialog,
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.block, color: Colors.redAccent),
-                  title: const Text('Заблокированные контакты'),
-                  subtitle: const Text('Управление чёрным списком'),
-                  onTap: () async {
-                    final myId = supabase.auth.currentUser!.id;
-                    final list = await supabase
-                        .from('blocked_users')
-                        .select('blocked_id, profiles!blocked_users_blocked_id_fkey(email, username)')
-                        .eq('blocker_id', myId);
-                    if (!mounted) return;
-                    showDialog(
-                      context: context,
-                      builder: (ctx) => AlertDialog(
-                        backgroundColor: const Color(0xFF17212B),
-                        title: const Text('Чёрный список'),
-                        content: SizedBox(
-                          width: double.maxFinite,
-                          child: list.isEmpty
-                              ? const Text('Список пуст')
-                              : ListView.builder(
-                                  shrinkWrap: true,
-                                  itemCount: list.length,
-                                  itemBuilder: (_, i) {
-                                    final p = list[i]['profiles'];
-                                    return ListTile(
-                                      title: Text(p?['username'] ?? p?['email'] ?? 'User'),
-                                      trailing: TextButton(
-                                        onPressed: () async {
-                                          await supabase
-                                              .from('blocked_users')
-                                              .delete()
-                                              .eq('blocker_id', myId)
-                                              .eq('blocked_id', list[i]['blocked_id']);
-                                          Navigator.pop(ctx);
-                                        },
-                                        child: const Text('Разблокировать'),
-                                      ),
-                                    );
-                                  },
-                                ),
-                        ),
-                      ),
-                    );
-                  },
+                  title: Text(appSettings.t('Заблокированные контакты', 'Blocked Contacts')),
+                  subtitle: Text(appSettings.t('Управление чёрным списком', 'Manage blacklist')),
+                  onTap: _openBlockedList,
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.language, color: Colors.purpleAccent),
-                  title: const Text('Язык / Language'),
+                  title: Text(appSettings.t('Язык / Language', 'Language / Язык')),
                   subtitle: Text(appSettings.lang == 'ru' ? 'Русский' : 'English'),
                   onTap: () {
                     appSettings.setLang(appSettings.lang == 'ru' ? 'en' : 'ru');
+                    setState(() {});
                   },
                 ),
               ],
