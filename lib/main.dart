@@ -20,8 +20,8 @@ final supabase = Supabase.instance.client;
 class AppSettings extends ChangeNotifier {
   String lang = 'ru';
   String? pinCode;
-  String themeMode = 'blue'; // 'blue', 'amoled', 'light', 'purple'
-  String chatWallpaper = 'default'; // 'default', 'space', 'emerald', 'sunset', 'custom'
+  String themeMode = 'blue';
+  String chatWallpaper = 'default';
   String? customWallpaperPath;
 
   void setLang(String newLang) {
@@ -273,7 +273,14 @@ class _AuthScreenState extends State<AuthScreen> {
       if (_isLogin) {
         await supabase.auth.signInWithPassword(email: email, password: password);
       } else {
-        await supabase.auth.signUp(email: email, password: password);
+        final res = await supabase.auth.signUp(email: email, password: password);
+        if (res.user != null) {
+          await supabase.from('profiles').upsert({
+            'id': res.user!.id,
+            'email': email,
+            'coins_balance': 100,
+          });
+        }
       }
       if (mounted) {
         Navigator.of(context).pushReplacement(
@@ -494,37 +501,72 @@ class _ChatsTabState extends State<ChatsTab> {
               Navigator.pop(ctx);
               if (query.isEmpty) return;
 
-              final myId = supabase.auth.currentUser!.id;
-              final found = await supabase
-                  .from('profiles')
-                  .select()
-                  .or('username.eq.$query,email.eq.$query')
-                  .neq('id', myId)
-                  .maybeSingle();
+              try {
+                final myId = supabase.auth.currentUser!.id;
+                final found = await supabase
+                    .from('profiles')
+                    .select()
+                    .or('username.ilike.$query,email.ilike.$query')
+                    .neq('id', myId)
+                    .maybeSingle();
 
-              if (found == null) {
+                if (found == null) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(appSettings.t('Пользователь не найден в базе', 'User not found')),
+                        backgroundColor: Colors.orangeAccent,
+                      ),
+                    );
+                  }
+                  return;
+                }
+
+                final myChats = await supabase
+                    .from('chat_members')
+                    .select('chat_id')
+                    .eq('user_id', myId);
+                String? existingChatId;
+                for (var c in myChats) {
+                  final checkPeer = await supabase
+                      .from('chat_members')
+                      .select('chat_id')
+                      .eq('chat_id', c['chat_id'])
+                      .eq('user_id', found['id'])
+                      .maybeSingle();
+                  if (checkPeer != null) {
+                    existingChatId = c['chat_id'];
+                    break;
+                  }
+                }
+
+                String targetChatId;
+                if (existingChatId != null) {
+                  targetChatId = existingChatId;
+                } else {
+                  final chat = await supabase.from('chats').insert({'is_group': false}).select().single();
+                  targetChatId = chat['id'];
+                  await supabase.from('chat_members').insert([
+                    {'chat_id': targetChatId, 'user_id': myId},
+                    {'chat_id': targetChatId, 'user_id': found['id']},
+                  ]);
+                }
+
+                await _loadChats();
                 if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(appSettings.t('Пользователь не найден', 'User not found'))),
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => ChatRoomScreen(chatId: targetChatId, peer: found),
+                    ),
                   );
                 }
-                return;
-              }
-
-              final chat = await supabase.from('chats').insert({'is_group': false}).select().single();
-              await supabase.from('chat_members').insert([
-                {'chat_id': chat['id'], 'user_id': myId},
-                {'chat_id': chat['id'], 'user_id': found['id']},
-              ]);
-
-              await _loadChats();
-              if (mounted) {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => ChatRoomScreen(chatId: chat['id'], peer: found),
-                  ),
-                );
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Ошибка поиска: $e'), backgroundColor: Colors.redAccent),
+                  );
+                }
               }
             },
             child: Text(appSettings.t('Найти', 'Find')),
@@ -841,52 +883,68 @@ class GiftStoreSheet extends StatelessWidget {
           ElevatedButton(
             onPressed: () async {
               Navigator.pop(ctx);
-              final myId = supabase.auth.currentUser!.id;
-              final me = await supabase.from('profiles').select().eq('id', myId).single();
-              final coins = me['coins_balance'] as int;
-              final price = gift['price'] as int;
+              try {
+                final myId = supabase.auth.currentUser!.id;
+                final me = await supabase.from('profiles').select().eq('id', myId).single();
+                final balance = (me['coins_balance'] ?? 0) as int;
+                final price = gift['price'] as int;
 
-              if (coins < price) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Недостаточно монет!')));
-                }
-                return;
-              }
-
-              String targetId = myId;
-              final query = toCtrl.text.trim().replaceAll('@', '').toLowerCase();
-              if (query.isNotEmpty) {
-                final found = await supabase
-                    .from('profiles')
-                    .select()
-                    .or('username.eq.$query,email.eq.$query')
-                    .maybeSingle();
-                if (found == null) {
+                if (balance < price) {
                   if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Получатель не найден')));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Недостаточно монет!'), backgroundColor: Colors.redAccent),
+                    );
                   }
                   return;
                 }
-                targetId = found['id'];
-              }
 
-              await supabase.from('profiles').update({'coins_balance': coins - price}).eq('id', myId);
-              await supabase.from('user_gifts').insert({
-                'gift_id': gift['id'],
-                'owner_id': targetId,
-                'sender_id': myId,
-                'message_text': noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
-              });
+                String recipientId = myId;
+                final target = toCtrl.text.trim().replaceAll('@', '').toLowerCase();
+                if (target.isNotEmpty) {
+                  final peer = await supabase
+                      .from('profiles')
+                      .select()
+                      .or('username.ilike.$target,email.ilike.$target')
+                      .maybeSingle();
+                  if (peer == null) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Получатель не найден')),
+                      );
+                    }
+                    return;
+                  }
+                  recipientId = peer['id'];
+                }
 
-              onGiftSent?.call();
-              if (context.mounted) {
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Подарок ${gift['icon']} отправлен!')),
-                );
+                await supabase
+                    .from('profiles')
+                    .update({'coins_balance': balance - price})
+                    .eq('id', myId);
+
+                await supabase.from('user_gifts').insert({
+                  'user_id': recipientId,
+                  'sender_id': myId,
+                  'gift_id': gift['id'],
+                  'message_text': noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
+                });
+
+                onGiftSent?.call();
+                if (context.mounted) {
+                  Navigator.pop(context);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('${gift['icon']} Подарок отправлен!')),
+                  );
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.redAccent),
+                  );
+                }
               }
             },
-            child: const Text('Подарить'),
+            child: const Text('Отправить'),
           ),
         ],
       ),
@@ -895,43 +953,43 @@ class GiftStoreSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return Padding(
       padding: const EdgeInsets.all(16),
-      height: 360,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('Отправить подарок', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const Text('Магазин подарков Flashgram', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           const SizedBox(height: 12),
-          Expanded(
-            child: GridView.builder(
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-              ),
-              itemCount: catalog.length,
-              itemBuilder: (ctx, i) {
-                final g = catalog[i];
-                return GestureDetector(
-                  onTap: () => _confirmGift(context, g),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: appSettings.scaffoldBg,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(g['icon'], style: const TextStyle(fontSize: 34)),
-                        const SizedBox(height: 4),
-                        Text('${g['price']} монет', style: const TextStyle(fontSize: 12, color: Colors.amber)),
-                      ],
-                    ),
-                  ),
-                );
-              },
+          GridView.builder(
+            shrinkWrap: true,
+            itemCount: catalog.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              childAspectRatio: 0.9,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
             ),
+            itemBuilder: (_, i) {
+              final g = catalog[i];
+              return InkWell(
+                onTap: () => _confirmGift(context, g),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: appSettings.scaffoldBg,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(g['icon'], style: const TextStyle(fontSize: 32)),
+                      const SizedBox(height: 4),
+                      Text(g['name'], textAlign: TextAlign.center, style: const TextStyle(fontSize: 12)),
+                      Text('${g['price']} 🪙', style: const TextStyle(color: Colors.amber, fontSize: 12)),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         ],
       ),
@@ -957,15 +1015,25 @@ class _SettingsAndProfileTabState extends State<SettingsAndProfileTab> {
   }
 
   Future<void> _loadData() async {
-    final userId = supabase.auth.currentUser?.id;
-    if (userId == null) return;
+    final user = supabase.auth.currentUser;
+    if (user == null) return;
     try {
-      final p = await supabase.from('profiles').select().eq('id', userId).maybeSingle();
-      final g = await supabase.from('user_gifts').select('*, gifts_catalog(*)').eq('owner_id', userId);
+      var prof = await supabase.from('profiles').select().eq('id', user.id).maybeSingle();
+      if (prof == null) {
+        prof = await supabase.from('profiles').upsert({
+          'id': user.id,
+          'email': user.email,
+          'coins_balance': 100,
+        }).select().single();
+      }
+      final gifts = await supabase
+          .from('user_gifts')
+          .select('*, gifts_catalog(*)')
+          .eq('user_id', user.id);
       if (mounted) {
         setState(() {
-          _profile = p;
-          _myGifts = List<Map<String, dynamic>>.from(g);
+          _profile = prof;
+          _myGifts = List<Map<String, dynamic>>.from(gifts);
         });
       }
     } catch (_) {}
@@ -977,24 +1045,72 @@ class _SettingsAndProfileTabState extends State<SettingsAndProfileTab> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: appSettings.surfaceBg,
-        title: Text(appSettings.t('Изменить @username', 'Change @username')),
-        content: TextField(controller: ctrl, decoration: const InputDecoration(hintText: 'Например: boss')),
+        title: Text(appSettings.t('Ваш @username', 'Your @username')),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(
+            prefixText: '@',
+            hintText: 'username',
+          ),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(appSettings.t('Отмена', 'Cancel'))),
           ElevatedButton(
             onPressed: () async {
-              final val = ctrl.text.trim().replaceAll('@', '').toLowerCase();
+              final raw = ctrl.text.trim().replaceAll('@', '').toLowerCase();
               Navigator.pop(ctx);
-              if (val.isEmpty) return;
-              try {
-                await supabase.from('profiles').update({'username': val}).eq('id', supabase.auth.currentUser!.id);
-                _loadData();
+              if (raw.isEmpty) return;
+
+              if (!RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(raw)) {
                 if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ник @$val установлен!')));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Только латиница, цифры и _, от 3 до 20 символов'),
+                      backgroundColor: Colors.orangeAccent,
+                    ),
+                  );
+                }
+                return;
+              }
+
+              try {
+                final user = supabase.auth.currentUser!;
+                final taken = await supabase
+                    .from('profiles')
+                    .select('id')
+                    .eq('username', raw)
+                    .neq('id', user.id)
+                    .maybeSingle();
+
+                if (taken != null) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Этот @username уже занят'),
+                        backgroundColor: Colors.redAccent,
+                      ),
+                    );
+                  }
+                  return;
+                }
+
+                await supabase.from('profiles').upsert({
+                  'id': user.id,
+                  'email': user.email,
+                  'username': raw,
+                });
+
+                await _loadData();
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Юзернейм @$raw сохранён!')),
+                  );
                 }
               } catch (e) {
                 if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка: $e')));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Ошибка сохранения: $e'), backgroundColor: Colors.redAccent),
+                  );
                 }
               }
             },
@@ -1017,28 +1133,28 @@ class _SettingsAndProfileTabState extends State<SettingsAndProfileTab> {
               appSettings.setTheme('blue');
               Navigator.pop(ctx);
             },
-            child: const Text('🔵 Night Blue (Telegram)'),
+            child: const Text('🌊 Классическая синяя'),
           ),
           SimpleDialogOption(
             onPressed: () {
               appSettings.setTheme('amoled');
               Navigator.pop(ctx);
             },
-            child: const Text('⚫ AMOLED Чёрный'),
+            child: const Text('🌑 Чёрная (AMOLED)'),
           ),
           SimpleDialogOption(
             onPressed: () {
               appSettings.setTheme('light');
               Navigator.pop(ctx);
             },
-            child: const Text('⚪ Светлая (Белая)'),
+            child: const Text('☀️ Светлая'),
           ),
           SimpleDialogOption(
             onPressed: () {
               appSettings.setTheme('purple');
               Navigator.pop(ctx);
             },
-            child: const Text('🟣 Фиолетовая ночь'),
+            child: const Text('🔮 Фиолетовая'),
           ),
         ],
       ),
