@@ -1,4 +1,4 @@
-name: Build Flashgram APK
+name: Build Flashgram APK & IPA
 
 on:
   push:
@@ -23,6 +23,103 @@ jobs:
         with:
           channel: 'stable'
 
+      - name: Patch lib/main.dart
+        run: |
+          python3 -c '
+          path = "lib/main.dart"
+          code = open(path, encoding="utf-8").read()
+
+          helpers = """
+          String _fgFmtTime(String? iso) {
+            if (iso == null || iso.isEmpty) return "";
+            final dt = DateTime.tryParse(iso)?.toLocal();
+            if (dt == null) return "";
+            return "${dt.hour.toString().padLeft(2, \x270\x27)}:${dt.minute.toString().padLeft(2, \x270\x27)}";
+          }
+
+          Widget _fgStatusBadge(Map<String, dynamic> msg, bool isMe) {
+            final t = _fgFmtTime(msg["created_at"]?.toString());
+            final isRead = msg["is_read"] == true;
+            if (t.isEmpty && !isMe) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (t.isNotEmpty)
+                    Text(t, style: TextStyle(fontSize: 10, color: Colors.white.withOpacity(0.75))),
+                  if (isMe) ...[
+                    const SizedBox(width: 4),
+                    Icon(
+                      isRead ? Icons.done_all_rounded : Icons.done_rounded,
+                      size: 14,
+                      color: isRead ? const Color(0xFF4FC3F7) : Colors.white70,
+                    ),
+                  ],
+                ],
+              ),
+            );
+          }
+          """
+          code = code.replace("int calcGiftRefund(int price)", helpers + "\nint calcGiftRefund(int price)", 1)
+
+          code = code.replace(".or(\x27username.ilike.%$clean%,email.ilike.%$clean%\x27)", ".ilike(\x27username\x27, \x27%$clean%\x27)")
+          code = code.replace("final email = user[\x27email\x27]?.toString() ?? \x27\x27;", "const email = \x27\x27;")
+          code = code.replace("subtitle: Text(email),", "")
+          code = code.replace("final email = widget.peer[\x27email\x27]?.toString() ?? \x27\x27;", "const email = \x27\x27;")
+          code = code.replace("accountEmail: Text(\n                \x27\${supabase.auth.currentUser?.email ?? \x27\x27} • \$myCoins 🪙\x27,\n              ),", "accountEmail: Text(\x27\$myCoins 🪙\x27),")
+
+          mark_fn = """
+            Future<void> _markMessagesAsRead() async {
+              try {
+                await supabase
+                    .from(\x27messages\x27)
+                    .update({\x27is_read\x27: true})
+                    .eq(\x27chat_id\x27, widget.chatId)
+                    .neq(\x27sender_id\x27, _myId)
+                    .eq(\x27is_read\x27, false);
+              } catch (_) {}
+            }
+          """
+          code = code.replace("Future<void> _loadMessages() async {", mark_fn + "\n  Future<void> _loadMessages() async {", 1)
+          code = code.replace("_scrollToBottom();\n      }\n    } catch (_) {}", "_scrollToBottom();\n      }\n      await _markMessagesAsRead();\n    } catch (_) {}", 1)
+          code = code.replace("_scrollToBottom();\n              if (newRow[\x27media_type\x27]", "_scrollToBottom();\n              if (newRow[\x27sender_id\x27]?.toString() != _myId) { _markMessagesAsRead(); }\n              if (newRow[\x27media_type\x27]", 1)
+
+          update_listener = """.onPostgresChanges(
+                    event: PostgresChangeEvent.update,
+                    schema: \x27public\x27,
+                    table: \x27messages\x27,
+                    filter: PostgresChangeFilter(
+                      type: PostgresChangeFilterType.eq,
+                      column: \x27chat_id\x27,
+                      value: widget.chatId,
+                    ),
+                    callback: (payload) {
+                      final updated = Map<String, dynamic>.from(payload.newRecord);
+                      if (!mounted) return;
+                      final idx = _messages.indexWhere((m) => m[\x27id\x27].toString() == updated[\x27id\x27].toString());
+                      if (idx != -1) {
+                        setState(() => _messages[idx] = updated);
+                      }
+                    },
+                  )
+                  .subscribe();"""
+          code = code.replace(".subscribe();", update_listener, 1)
+
+          code = code.replace(
+              "if (content.isNotEmpty)\n                              Text(\n                                content,\n                                style: const TextStyle(fontSize: 15),\n                              ),\n                          ],\n                        ),",
+              "if (content.isNotEmpty)\n                              Text(\n                                content,\n                                style: const TextStyle(fontSize: 15),\n                              ),\n                            Align(alignment: Alignment.centerRight, child: _fgStatusBadge(msg, isMe)),\n                          ],\n                        ),",
+              1
+          )
+          code = code.replace(
+              "if (!isMe) ...[\n                const SizedBox(height: 8),\n                Text(\n                  s.t(\n                    \x27Нажмите, чтобы оставить или продать\x27,\n                    \x27Tap to keep or sell\x27,\n                  ),\n                  style: TextStyle(\n                    color: Colors.amber.shade200,\n                    fontSize: 11,\n                    fontWeight: FontWeight.w600,\n                  ),\n                ),\n              ],\n            ],",
+              "if (!isMe) ...[\n                const SizedBox(height: 8),\n                Text(\n                  s.t(\n                    \x27Нажмите, чтобы оставить или продать\x27,\n                    \x27Tap to keep or sell\x27,\n                  ),\n                  style: TextStyle(\n                    color: Colors.amber.shade200,\n                    fontSize: 11,\n                    fontWeight: FontWeight.w600,\n                  ),\n                ),\n              ],\n              Align(alignment: Alignment.centerRight, child: _fgStatusBadge(msg, isMe)),\n            ],",
+              1
+          )
+
+          open(path, "w", encoding="utf-8").write(code)
+          '
+
       - name: Setup Android Project
         run: |
           flutter create --platforms=android .
@@ -30,7 +127,6 @@ jobs:
           flutter pub get
           python3 -c '
           import glob
-
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           m = open(manifest_path).read()
           perms = """    <uses-permission android:name="android.permission.INTERNET"/>
@@ -42,7 +138,6 @@ jobs:
           if "android.permission.CAMERA" not in m:
               m = m.replace("<application", perms + "\n    <application", 1)
           open(manifest_path, "w").write(m)
-
           for gf in glob.glob("android/app/build.gradle*"):
               g = open(gf).read()
               g = g.replace("flutter.minSdkVersion", "23")
@@ -55,7 +150,6 @@ jobs:
         run: |
           flutter build apk --release
           cp build/app/outputs/flutter-apk/app-release.apk Flashgram.apk
-          ls -lh Flashgram.apk
 
       - name: Publish APK to Release
         uses: softprops/action-gh-release@v2
@@ -63,5 +157,156 @@ jobs:
           tag_name: latest
           name: Flashgram Latest Build
           files: Flashgram.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-ios:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+
+      - name: Patch lib/main.dart
+        run: |
+          python3 -c '
+          path = "lib/main.dart"
+          code = open(path, encoding="utf-8").read()
+
+          helpers = """
+          String _fgFmtTime(String? iso) {
+            if (iso == null || iso.isEmpty) return "";
+            final dt = DateTime.tryParse(iso)?.toLocal();
+            if (dt == null) return "";
+            return "${dt.hour.toString().padLeft(2, \x270\x27)}:${dt.minute.toString().padLeft(2, \x270\x27)}";
+          }
+
+          Widget _fgStatusBadge(Map<String, dynamic> msg, bool isMe) {
+            final t = _fgFmtTime(msg["created_at"]?.toString());
+            final isRead = msg["is_read"] == true;
+            if (t.isEmpty && !isMe) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (t.isNotEmpty)
+                    Text(t, style: TextStyle(fontSize: 10, color: Colors.white.withOpacity(0.75))),
+                  if (isMe) ...[
+                    const SizedBox(width: 4),
+                    Icon(
+                      isRead ? Icons.done_all_rounded : Icons.done_rounded,
+                      size: 14,
+                      color: isRead ? const Color(0xFF4FC3F7) : Colors.white70,
+                    ),
+                  ],
+                ],
+              ),
+            );
+          }
+          """
+          code = code.replace("int calcGiftRefund(int price)", helpers + "\nint calcGiftRefund(int price)", 1)
+
+          code = code.replace(".or(\x27username.ilike.%$clean%,email.ilike.%$clean%\x27)", ".ilike(\x27username\x27, \x27%$clean%\x27)")
+          code = code.replace("final email = user[\x27email\x27]?.toString() ?? \x27\x27;", "const email = \x27\x27;")
+          code = code.replace("subtitle: Text(email),", "")
+          code = code.replace("final email = widget.peer[\x27email\x27]?.toString() ?? \x27\x27;", "const email = \x27\x27;")
+          code = code.replace("accountEmail: Text(\n                \x27\${supabase.auth.currentUser?.email ?? \x27\x27} • \$myCoins 🪙\x27,\n              ),", "accountEmail: Text(\x27\$myCoins 🪙\x27),")
+
+          mark_fn = """
+            Future<void> _markMessagesAsRead() async {
+              try {
+                await supabase
+                    .from(\x27messages\x27)
+                    .update({\x27is_read\x27: true})
+                    .eq(\x27chat_id\x27, widget.chatId)
+                    .neq(\x27sender_id\x27, _myId)
+                    .eq(\x27is_read\x27, false);
+              } catch (_) {}
+            }
+          """
+          code = code.replace("Future<void> _loadMessages() async {", mark_fn + "\n  Future<void> _loadMessages() async {", 1)
+          code = code.replace("_scrollToBottom();\n      }\n    } catch (_) {}", "_scrollToBottom();\n      }\n      await _markMessagesAsRead();\n    } catch (_) {}", 1)
+          code = code.replace("_scrollToBottom();\n              if (newRow[\x27media_type\x27]", "_scrollToBottom();\n              if (newRow[\x27sender_id\x27]?.toString() != _myId) { _markMessagesAsRead(); }\n              if (newRow[\x27media_type\x27]", 1)
+
+          update_listener = """.onPostgresChanges(
+                    event: PostgresChangeEvent.update,
+                    schema: \x27public\x27,
+                    table: \x27messages\x27,
+                    filter: PostgresChangeFilter(
+                      type: PostgresChangeFilterType.eq,
+                      column: \x27chat_id\x27,
+                      value: widget.chatId,
+                    ),
+                    callback: (payload) {
+                      final updated = Map<String, dynamic>.from(payload.newRecord);
+                      if (!mounted) return;
+                      final idx = _messages.indexWhere((m) => m[\x27id\x27].toString() == updated[\x27id\x27].toString());
+                      if (idx != -1) {
+                        setState(() => _messages[idx] = updated);
+                      }
+                    },
+                  )
+                  .subscribe();"""
+          code = code.replace(".subscribe();", update_listener, 1)
+
+          code = code.replace(
+              "if (content.isNotEmpty)\n                              Text(\n                                content,\n                                style: const TextStyle(fontSize: 15),\n                              ),\n                          ],\n                        ),",
+              "if (content.isNotEmpty)\n                              Text(\n                                content,\n                                style: const TextStyle(fontSize: 15),\n                              ),\n                            Align(alignment: Alignment.centerRight, child: _fgStatusBadge(msg, isMe)),\n                          ],\n                        ),",
+              1
+          )
+          code = code.replace(
+              "if (!isMe) ...[\n                const SizedBox(height: 8),\n                Text(\n                  s.t(\n                    \x27Нажмите, чтобы оставить или продать\x27,\n                    \x27Tap to keep or sell\x27,\n                  ),\n                  style: TextStyle(\n                    color: Colors.amber.shade200,\n                    fontSize: 11,\n                    fontWeight: FontWeight.w600,\n                  ),\n                ),\n              ],\n            ],",
+              "if (!isMe) ...[\n                const SizedBox(height: 8),\n                Text(\n                  s.t(\n                    \x27Нажмите, чтобы оставить или продать\x27,\n                    \x27Tap to keep or sell\x27,\n                  ),\n                  style: TextStyle(\n                    color: Colors.amber.shade200,\n                    fontSize: 11,\n                    fontWeight: FontWeight.w600,\n                  ),\n                ),\n              ],\n              Align(alignment: Alignment.centerRight, child: _fgStatusBadge(msg, isMe)),\n            ],",
+              1
+          )
+
+          open(path, "w", encoding="utf-8").write(code)
+          '
+
+      - name: Setup iOS Project
+        run: |
+          flutter config --no-enable-swift-package-manager
+          flutter create --platforms=ios .
+          flutter pub add supabase_flutter shared_preferences image_picker record audioplayers camera video_player path_provider "video_player_avfoundation:>=2.6.0 <2.9.0"
+          flutter pub get
+          /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryUsageDescription string 'Нужен доступ к фото для выбора аватарки и отправки картинок в чат'" ios/Runner/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'Нужен доступ к камере для записи видеокружочков и съемки фото'" ios/Runner/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'Нужен доступ к микрофону для записи голосовых сообщений и кружочков'" ios/Runner/Info.plist || true
+          cd ios && pod install && cd ..
+          python3 -c '
+          p = "ios/Runner.xcodeproj/project.pbxproj"
+          s = open(p).read()
+          patch = """DEVELOPMENT_TEAM = 0000000000;
+          				CODE_SIGNING_ALLOWED = NO;
+          				CODE_SIGNING_REQUIRED = NO;
+          				CODE_SIGNING_IDENTITY = "";
+          				EXPANDED_CODE_SIGN_IDENTITY = "";
+          				PRODUCT_BUNDLE_IDENTIFIER ="""
+          s = s.replace("PRODUCT_BUNDLE_IDENTIFIER =", patch)
+          open(p, "w").write(s)
+          '
+          echo "CODE_SIGNING_ALLOWED=NO" >> ios/Flutter/Release.xcconfig
+          echo "CODE_SIGNING_REQUIRED=NO" >> ios/Flutter/Release.xcconfig
+          echo "CODE_SIGNING_IDENTITY=" >> ios/Flutter/Release.xcconfig
+          echo "EXPANDED_CODE_SIGN_IDENTITY=" >> ios/Flutter/Release.xcconfig
+
+      - name: Build Unsigned IPA
+        run: |
+          flutter build ios --release --no-codesign
+          rm -rf Payload Flashgram.ipa Flashgram-iOS-IPA.zip
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          ditto -c -k --sequesterRsrc --keepParent Payload Flashgram.ipa
+          ditto -c -k --sequesterRsrc Flashgram.ipa Flashgram-iOS-IPA.zip
+
+      - name: Publish IPA ZIP to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Flashgram Latest Build
+          files: Flashgram-iOS-IPA.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
