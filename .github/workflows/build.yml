@@ -24,6 +24,8 @@ jobs:
           flutter create --platforms=ios .
           flutter pub add supabase_flutter shared_preferences image_picker
           flutter pub get
+          /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryUsageDescription string 'Нужен доступ к фото для выбора аватарки и отправки картинок в чат'" ios/Runner/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'Нужен доступ к камере для съемки фото'" ios/Runner/Info.plist || true
           cd ios && pod install && cd ..
           python3 -c '
           p = "ios/Runner.xcodeproj/project.pbxproj"
@@ -45,10 +47,12 @@ jobs:
       - name: Build Unsigned IPA
         run: |
           flutter build ios --release --no-codesign
+          rm -rf Payload Flashgram.ipa Flashgram-iOS-IPA.zip
           mkdir -p Payload
-          cp -r build/ios/iphoneos/Runner.app Payload/
-          zip -r -y Flashgram.ipa Payload
-          zip -0 Flashgram-iOS-IPA.zip Flashgram.ipa
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          ditto -c -k --sequesterRsrc --keepParent Payload Flashgram.ipa
+          ditto -c -k --sequesterRsrc Flashgram.ipa Flashgram-iOS-IPA.zip
+          ls -lh Flashgram.ipa Flashgram-iOS-IPA.zip
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
