@@ -29,6 +29,8 @@ Future<void> main() async {
 
 SupabaseClient get supabase => Supabase.instance.client;
 
+int calcGiftRefund(int price) => (price * 0.85).round();
+
 class AppSettings extends ChangeNotifier {
   final SharedPreferences prefs;
 
@@ -1050,14 +1052,18 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
             ListTile(
               leading: const Icon(Icons.card_giftcard, color: Colors.amber),
               title: Text(s.t('Мои подарки', 'My Gifts')),
-              onTap: () {
+              onTap: () async {
                 Navigator.pop(context);
-                Navigator.push(
+                await Navigator.push(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => MyGiftsScreen(settings: s),
+                    builder: (_) => MyGiftsScreen(
+                      settings: s,
+                      onBalanceChanged: _ensureMyProfile,
+                    ),
                   ),
                 );
+                await _ensureMyProfile();
               },
             ),
             ListTile(
@@ -1479,6 +1485,71 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     }
   }
 
+  Future<void> _openReceivedGiftAction(Map<String, dynamic> msg) async {
+    final s = widget.settings;
+    final raw = msg['media_url']?.toString() ?? '';
+    final parts = raw.split('|');
+    final emoji = parts.isNotEmpty && parts[0].isNotEmpty ? parts[0] : '🎁';
+    final title = parts.length > 1 && parts[1].isNotEmpty
+        ? parts[1]
+        : s.t('Подарок', 'Gift');
+    final price = int.tryParse(parts.length > 2 ? parts[2] : '0') ?? 0;
+    final userGiftId = parts.length > 3 ? parts[3] : '';
+    final createdAtStr = msg['created_at']?.toString() ?? '';
+
+    Map<String, dynamic>? ugRow;
+    try {
+      if (userGiftId.isNotEmpty) {
+        ugRow = await supabase
+            .from('user_gifts')
+            .select()
+            .eq('id', userGiftId)
+            .maybeSingle();
+      } else {
+        final list = await supabase
+            .from('user_gifts')
+            .select()
+            .eq('user_id', _myId)
+            .eq('sender_id', _peerId)
+            .order('created_at', ascending: false)
+            .limit(1);
+        if ((list as List).isNotEmpty) {
+          ugRow = Map<String, dynamic>.from(list.first);
+        }
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
+    if (ugRow == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            s.t('Подарок уже обработан или не найден', 'Gift not found'),
+          ),
+        ),
+      );
+      return;
+    }
+
+    await showGiftActionSheet(
+      context: context,
+      settings: s,
+      userGiftId: ugRow['id'].toString(),
+      emoji: emoji,
+      title: title,
+      price: price,
+      note: ugRow['message_text']?.toString() ?? '',
+      createdAtStr: ugRow['created_at']?.toString() ?? createdAtStr,
+      isSold: ugRow['is_sold'] == true,
+      isKept: ugRow['is_kept'] == true,
+      onCompleted: () async {
+        if (widget.onProfileUpdated != null) {
+          await widget.onProfileUpdated!();
+        }
+      },
+    );
+  }
+
   Future<void> _openGiftShopSheet() async {
     if (_peerId.isEmpty) return;
     final s = widget.settings;
@@ -1682,19 +1753,26 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                                         'Gift';
                                 final note = noteCtrl.text.trim();
 
-                                await supabase.from('user_gifts').insert({
-                                  'user_id': _peerId,
-                                  'sender_id': _myId,
-                                  'gift_id': selectedGift!['id'],
-                                  'message_text': note,
-                                });
+                                final insertedUg = await supabase
+                                    .from('user_gifts')
+                                    .insert({
+                                      'user_id': _peerId,
+                                      'sender_id': _myId,
+                                      'gift_id': selectedGift!['id'],
+                                      'message_text': note,
+                                    })
+                                    .select('id')
+                                    .single();
+
+                                final ugId = insertedUg['id'].toString();
 
                                 await supabase.from('messages').insert({
                                   'chat_id': widget.chatId,
                                   'sender_id': _myId,
                                   'content': note,
                                   'media_type': 'gift',
-                                  'media_url': '$giftEmoji|$giftTitle|$price',
+                                  'media_url':
+                                      '$giftEmoji|$giftTitle|$price|$ugId',
                                 });
 
                                 if (widget.onProfileUpdated != null) {
@@ -1788,97 +1866,115 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
 
     return Align(
       alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        width: 235,
-        margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: isMe
-                ? [const Color(0xFF2AABEE), const Color(0xFF1D6FA5)]
-                : [const Color(0xFF253241), const Color(0xFF1B2430)],
-          ),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: Colors.amber.withOpacity(0.55),
-            width: 1.3,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.22),
-              blurRadius: 8,
-              offset: const Offset(0, 3),
+      child: GestureDetector(
+        onTap: isMe ? null : () => _openReceivedGiftAction(msg),
+        child: Container(
+          width: 235,
+          margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: isMe
+                  ? [const Color(0xFF2AABEE), const Color(0xFF1D6FA5)]
+                  : [const Color(0xFF253241), const Color(0xFF1B2430)],
             ),
-          ],
-        ),
-        child: Column(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-              decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: Colors.amber.withOpacity(0.55),
+              width: 1.3,
+            ),
+            boxShadow: [
+              BoxShadow(
                 color: Colors.black.withOpacity(0.22),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                isMe
-                    ? s.t('Вы отправили подарок', 'You sent a gift')
-                    : s.t('Подарок от @$peerName', 'Gift from @$peerName'),
-                style: const TextStyle(
-                  color: Colors.white70,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              emoji,
-              style: const TextStyle(fontSize: 56),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            if (price.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(
-                '$price 🪙',
-                style: const TextStyle(
-                  color: Colors.amber,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
+                blurRadius: 8,
+                offset: const Offset(0, 3),
               ),
             ],
-            if (note.isNotEmpty) ...[
-              const SizedBox(height: 8),
+          ),
+          child: Column(
+            children: [
               Container(
-                width: double.infinity,
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                 decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.18),
-                  borderRadius: BorderRadius.circular(10),
+                  color: Colors.black.withOpacity(0.22),
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
-                  note,
-                  textAlign: TextAlign.center,
+                  isMe
+                      ? s.t('Вы отправили подарок', 'You sent a gift')
+                      : s.t('Подарок от @$peerName', 'Gift from @$peerName'),
                   style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 13,
+                    color: Colors.white70,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
+              const SizedBox(height: 10),
+              Text(
+                emoji,
+                style: const TextStyle(fontSize: 56),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              if (price.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  '$price 🪙',
+                  style: const TextStyle(
+                    color: Colors.amber,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+              if (note.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.18),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    note,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ],
+              if (!isMe) ...[
+                const SizedBox(height: 8),
+                Text(
+                  s.t(
+                    'Нажмите, чтобы оставить или продать',
+                    'Tap to keep or sell',
+                  ),
+                  style: TextStyle(
+                    color: Colors.amber.shade200,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -2187,6 +2283,272 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     );
   }
 }
+Future<void> showGiftActionSheet({
+  required BuildContext context,
+  required AppSettings settings,
+  required String userGiftId,
+  required String emoji,
+  required String title,
+  required int price,
+  required String note,
+  required String createdAtStr,
+  required bool isSold,
+  required bool isKept,
+  Future<void> Function()? onCompleted,
+}) async {
+  final createdAt = DateTime.tryParse(createdAtStr)?.toUtc();
+  final deadline = createdAt?.add(const Duration(days: 5));
+  final now = DateTime.now().toUtc();
+  final remaining = deadline != null ? deadline.difference(now) : Duration.zero;
+  final canSell = !isSold && !isKept && remaining.inSeconds > 0;
+  final refund = calcGiftRefund(price);
+
+  String formatRemaining(Duration d) {
+    if (d.inSeconds <= 0) {
+      return settings.t('Срок продажи истёк', 'Sell period expired');
+    }
+    final days = d.inDays;
+    final hours = d.inHours % 24;
+    final mins = d.inMinutes % 60;
+    if (days > 0) {
+      return settings.t(
+        'Осталось: $days дн. $hours ч.',
+        'Time left: ${days}d ${hours}h',
+      );
+    }
+    return settings.t(
+      'Осталось: $hours ч. $mins мин.',
+      'Time left: ${hours}h ${mins}m',
+    );
+  }
+
+  bool processing = false;
+
+  await showModalBottomSheet(
+    context: context,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (ctx) {
+      return StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(emoji, style: const TextStyle(fontSize: 72)),
+                const SizedBox(height: 8),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${settings.t('Стоимость подарка', 'Gift value')}: $price 🪙',
+                  style: const TextStyle(
+                    color: Colors.amber,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
+                ),
+                if (note.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.withOpacity(0.15),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      note,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 14),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                if (isSold)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      settings.t(
+                        'Подарок продан за $refund 🪙',
+                        'Gift sold for $refund 🪙',
+                      ),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  )
+                else if (isKept || remaining.inSeconds <= 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.green.withOpacity(0.18),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      settings.t(
+                        'Подарок сохранён в вашей коллекции',
+                        'Gift saved in your collection',
+                      ),
+                      style: const TextStyle(
+                        color: Colors.greenAccent,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  )
+                else ...[
+                  Text(
+                    formatRemaining(remaining),
+                    style: TextStyle(
+                      color: Colors.amber.shade300,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          onPressed: processing
+                              ? null
+                              : () async {
+                                  setSheetState(() => processing = true);
+                                  try {
+                                    await supabase
+                                        .from('user_gifts')
+                                        .update({'is_kept': true})
+                                        .eq('id', userGiftId);
+                                    if (onCompleted != null) {
+                                      await onCompleted();
+                                    }
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            settings.t(
+                                              'Подарок оставлен на витрине!',
+                                              'Gift kept on your profile!',
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    setSheetState(() => processing = false);
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(content: Text('Ошибка: $e')),
+                                      );
+                                    }
+                                  }
+                                },
+                          icon: const Icon(Icons.check_circle_outline),
+                          label: Text(
+                            settings.t('Оставить', 'Keep'),
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.amber.shade700,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          onPressed: (!canSell || processing)
+                              ? null
+                              : () async {
+                                  setSheetState(() => processing = true);
+                                  try {
+                                    final res = await supabase.rpc(
+                                      'sell_user_gift',
+                                      params: {'p_user_gift_id': userGiftId},
+                                    );
+                                    final earned =
+                                        (res is Map && res['refund'] != null)
+                                            ? res['refund']
+                                            : refund;
+                                    if (onCompleted != null) {
+                                      await onCompleted();
+                                    }
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            settings.t(
+                                              'Подарок продан! Начислено +$earned 🪙',
+                                              'Gift sold! Earned +$earned 🪙',
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    setSheetState(() => processing = false);
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(
+                                          content: Text('Ошибка продажи: $e'),
+                                        ),
+                                      );
+                                    }
+                                  }
+                                },
+                          icon: const Icon(Icons.sell_outlined),
+                          label: Text(
+                            settings.t(
+                              'Продать ($refund 🪙)',
+                              'Sell ($refund 🪙)',
+                            ),
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
+      );
+    },
+  );
+}
+
 class PeerProfileScreen extends StatefulWidget {
   final Map<String, dynamic> peer;
   final AppSettings settings;
@@ -2231,6 +2593,7 @@ class _PeerProfileScreenState extends State<PeerProfileScreen> {
           .from('user_gifts')
           .select()
           .eq('user_id', _peerId)
+          .eq('is_sold', false)
           .order('created_at', ascending: false);
 
       final userGifts = List<Map<String, dynamic>>.from(userGiftsRes as List);
@@ -2550,7 +2913,6 @@ class _PeerProfileScreenState extends State<PeerProfileScreen> {
     );
   }
 }
-
 class ProfileSettingsScreen extends StatefulWidget {
   final AppSettings settings;
   final Map<String, dynamic>? profile;
@@ -2916,7 +3278,13 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
 
 class MyGiftsScreen extends StatefulWidget {
   final AppSettings settings;
-  const MyGiftsScreen({super.key, required this.settings});
+  final Future<void> Function()? onBalanceChanged;
+
+  const MyGiftsScreen({
+    super.key,
+    required this.settings,
+    this.onBalanceChanged,
+  });
 
   @override
   State<MyGiftsScreen> createState() => _MyGiftsScreenState();
@@ -2935,6 +3303,7 @@ class _MyGiftsScreenState extends State<MyGiftsScreen> {
   }
 
   Future<void> _loadMyGifts() async {
+    if (mounted) setState(() => _loading = true);
     try {
       final res = await supabase
           .from('user_gifts')
@@ -2944,7 +3313,12 @@ class _MyGiftsScreenState extends State<MyGiftsScreen> {
 
       final rows = List<Map<String, dynamic>>.from(res as List);
       if (rows.isEmpty) {
-        if (mounted) setState(() => _loading = false);
+        if (mounted) {
+          setState(() {
+            _gifts = [];
+            _loading = false;
+          });
+        }
         return;
       }
 
@@ -2962,10 +3336,14 @@ class _MyGiftsScreenState extends State<MyGiftsScreen> {
       final merged = rows.map((r) {
         final cat = catMap[r['gift_id'].toString()];
         return {
+          'id': r['id'].toString(),
           'emoji': cat?['emoji'] ?? '🎁',
           'title': cat?['title'] ?? 'Gift',
-          'price': cat?['price'] ?? 0,
+          'price': (cat?['price'] as num?)?.toInt() ?? 0,
           'message_text': r['message_text'] ?? '',
+          'created_at': r['created_at']?.toString() ?? '',
+          'is_sold': r['is_sold'] == true,
+          'is_kept': r['is_kept'] == true,
         };
       }).toList();
 
@@ -3000,41 +3378,88 @@ class _MyGiftsScreenState extends State<MyGiftsScreen> {
                     crossAxisCount: 3,
                     mainAxisSpacing: 12,
                     crossAxisSpacing: 12,
-                    childAspectRatio: 0.85,
+                    childAspectRatio: 0.78,
                   ),
                   itemBuilder: (_, index) {
                     final g = _gifts[index];
-                    return Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).cardColor,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: Colors.amber.withOpacity(0.4),
-                        ),
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            g['emoji'].toString(),
-                            style: const TextStyle(fontSize: 36),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            g['title'].toString(),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          Text(
-                            '${g['price']} 🪙',
-                            style: const TextStyle(
-                              color: Colors.amber,
-                              fontSize: 12,
+                    final isSold = g['is_sold'] == true;
+                    final isKept = g['is_kept'] == true;
+                    final price = g['price'] as int;
+                    final refund = calcGiftRefund(price);
+
+                    return GestureDetector(
+                      onTap: () async {
+                        await showGiftActionSheet(
+                          context: context,
+                          settings: s,
+                          userGiftId: g['id'].toString(),
+                          emoji: g['emoji'].toString(),
+                          title: g['title'].toString(),
+                          price: price,
+                          note: g['message_text'].toString(),
+                          createdAtStr: g['created_at'].toString(),
+                          isSold: isSold,
+                          isKept: isKept,
+                          onCompleted: () async {
+                            await _loadMyGifts();
+                            if (widget.onBalanceChanged != null) {
+                              await widget.onBalanceChanged!();
+                            }
+                          },
+                        );
+                      },
+                      child: Opacity(
+                        opacity: isSold ? 0.55 : 1.0,
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).cardColor,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: isSold
+                                  ? Colors.grey.withOpacity(0.4)
+                                  : Colors.amber.withOpacity(0.45),
                             ),
                           ),
-                        ],
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                g['emoji'].toString(),
+                                style: const TextStyle(fontSize: 34),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                g['title'].toString(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                isSold
+                                    ? s.t('Продан', 'Sold')
+                                    : isKept
+                                        ? '$price 🪙'
+                                        : s.t(
+                                            'Продать: $refund 🪙',
+                                            'Sell: $refund 🪙',
+                                          ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color:
+                                      isSold ? Colors.grey : Colors.amber,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     );
                   },
