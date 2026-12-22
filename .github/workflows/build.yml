@@ -16,15 +16,23 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.0'
           channel: 'stable'
 
       - name: Setup Project
         run: |
+          flutter config --no-enable-swift-package-manager
           flutter create --platforms=ios .
-          echo "CODE_SIGNING_ALLOWED=NO" >> ios/Flutter/Release.xcconfig
-          echo "CODE_SIGNING_REQUIRED=NO" >> ios/Flutter/Release.xcconfig
-          echo "CODE_SIGN_IDENTITY=" >> ios/Flutter/Release.xcconfig
+          python3 -c '
+          p = "ios/Runner.xcodeproj/project.pbxproj"
+          s = open(p).read()
+          patch = """DEVELOPMENT_TEAM = 0000000000;
+          				CODE_SIGNING_ALLOWED = NO;
+          				CODE_SIGNING_REQUIRED = NO;
+          				CODE_SIGN_IDENTITY = "";
+          				PRODUCT_BUNDLE_IDENTIFIER ="""
+          s = s.replace("PRODUCT_BUNDLE_IDENTIFIER =", patch)
+          open(p, "w").write(s)
+          '
           flutter pub get
 
       - name: Build Unsigned IPA
