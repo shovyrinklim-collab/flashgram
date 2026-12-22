@@ -18,15 +18,9 @@ jobs:
           cp lib/main.dart /tmp/main.dart
           flutter create . --project-name flashgram --org com.flashgram.app
           cp /tmp/main.dart lib/main.dart
-          flutter pub add supabase_flutter
-          CLEAN_URL=$(printf '%s' "$S_URL" | tr -d '\r\n ')
-          CLEAN_KEY=$(printf '%s' "$S_KEY" | tr -d '\r\n ')
-          printf '{"SUPABASE_URL":"%s","SUPABASE_ANON_KEY":"%s"}' "$CLEAN_URL" "$CLEAN_KEY" > env.json
-        env:
-          S_URL: ${{ secrets.SUPABASE_URL }}
-          S_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          flutter pub add supabase_flutter image_picker
       - name: Build APK
-        run: flutter build apk --release --dart-define-from-file=env.json
+        run: flutter build apk --release
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
@@ -45,16 +39,11 @@ jobs:
           cp lib/main.dart /tmp/main.dart
           flutter create . --project-name flashgram --org com.flashgram.app
           cp /tmp/main.dart lib/main.dart
-          flutter pub add supabase_flutter
-          CLEAN_URL=$(printf '%s' "$S_URL" | tr -d '\r\n ')
-          CLEAN_KEY=$(printf '%s' "$S_KEY" | tr -d '\r\n ')
-          printf '{"SUPABASE_URL":"%s","SUPABASE_ANON_KEY":"%s"}' "$CLEAN_URL" "$CLEAN_KEY" > env.json
-        env:
-          S_URL: ${{ secrets.SUPABASE_URL }}
-          S_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          flutter pub add supabase_flutter image_picker
+          /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryUsageDescription string 'Доступ к галерее для выбора обоев и отправки фото'" ios/Runner/Info.plist
       - name: Build Unsigned IPA for GBox
         run: |
-          flutter build ios --release --no-codesign --dart-define-from-file=env.json
+          flutter build ios --release --no-codesign
           mkdir -p Payload
           cp -r build/ios/iphoneos/Runner.app Payload/
           zip -r Flashgram.ipa Payload
