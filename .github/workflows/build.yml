@@ -5,51 +5,88 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.24.0'
           channel: 'stable'
+
       - name: Setup Project
         run: |
-          cp lib/main.dart /tmp/main.dart
-          flutter create . --project-name flashgram --org com.flashgram.app
-          cp /tmp/main.dart lib/main.dart
-          flutter pub add supabase_flutter image_picker
-          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
+          flutter create --platforms=android,ios .
+          python3 -c '
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p).read()
+          perms = """    <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>"""
+          if "android.permission.INTERNET" not in s:
+              s = s.replace("<application", perms + "\n    <application", 1)
+          open(p, "w").write(s)
+          '
+          flutter pub get
+
       - name: Build APK
         run: flutter build apk --release
-      - name: Upload APK
+
+      - name: Rename APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk Flashgram.apk
+
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Flashgram-Android-APK
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: Flashgram.apk
+
+      - name: Publish APK to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Flashgram Latest Build
+          files: Flashgram.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   build-ios:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.24.0'
           channel: 'stable'
+
       - name: Setup Project
         run: |
-          cp lib/main.dart /tmp/main.dart
-          flutter create . --project-name flashgram --org com.flashgram.app
-          cp /tmp/main.dart lib/main.dart
-          flutter pub add supabase_flutter image_picker
-          /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryUsageDescription string 'Доступ к галерее для выбора обоев и отправки фото'" ios/Runner/Info.plist
-      - name: Build Unsigned IPA for GBox
+          flutter create --platforms=android,ios .
+          flutter pub get
+
+      - name: Build Unsigned IPA
         run: |
           flutter build ios --release --no-codesign
           mkdir -p Payload
           cp -r build/ios/iphoneos/Runner.app Payload/
-          zip -r Flashgram.ipa Payload
-      - name: Upload IPA
+          zip -r -y Flashgram.ipa Payload
+
+      - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Flashgram-iOS-IPA
           path: Flashgram.ipa
+
+      - name: Publish IPA to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Flashgram Latest Build
+          files: Flashgram.ipa
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
